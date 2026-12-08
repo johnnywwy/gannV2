@@ -1,5 +1,5 @@
 import { Icon } from '@iconify/react'
-import { Button } from '@heroui/react'
+import { ConfigProvider, theme } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import BacktestComingSoonPage from './components/BacktestComingSoonPage'
@@ -8,6 +8,8 @@ import KLineChartPage from './components/KLineChartPage'
 import SquareNineWebPage from './platforms/web/SquareNineWebPage'
 import StatisticsPage from './components/StatisticsPage'
 import WatchlistPage from './components/WatchlistPage'
+
+const THEME_STORAGE_KEY = 'gann_v2_kline_theme_v1'
 
 const menuItems = [
   { path: '/watchlist', label: '自选', icon: { width: 24, height: 24, body: '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>' } },
@@ -33,22 +35,91 @@ const menuItems = [
   { path: '/backtest', label: '回溯测试', icon: 'gravity-ui:flask' },
 ]
 
+function readStoredTheme(): 'dark' | 'light' {
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+export function setGlobalAppTheme(next: 'dark' | 'light') {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, next)
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('gann:kline-theme-change', { detail: next }))
+}
+
 function App() {
+  const [appTheme, setAppTheme] = useState<'dark' | 'light'>(readStoredTheme)
+  const isDark = appTheme === 'dark'
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark)
+    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
+  }, [isDark])
+
+  useEffect(() => {
+    const syncTheme = (event?: Event) => {
+      const detail = (event as CustomEvent<'dark' | 'light'> | undefined)?.detail
+      if (detail === 'dark' || detail === 'light') {
+        setAppTheme(detail)
+        return
+      }
+      setAppTheme(readStoredTheme())
+    }
+    window.addEventListener('gann:kline-theme-change', syncTheme)
+    window.addEventListener('storage', syncTheme)
+    return () => {
+      window.removeEventListener('gann:kline-theme-change', syncTheme)
+      window.removeEventListener('storage', syncTheme)
+    }
+  }, [])
+
   return (
-    <HashRouter>
-      <div className="min-h-screen bg-background">
-        <PullToRefresh />
-        <AnimatedRoutes />
-        <BottomMenu />
-      </div>
-    </HashRouter>
+    <ConfigProvider
+      theme={{
+        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        token: isDark
+          ? {
+              colorBgContainer: '#12161f',
+              colorBgElevated: '#1b2230',
+              colorBgLayout: '#0b0e14',
+              colorBorder: '#222a3a',
+              colorPrimary: '#2f6bff',
+              colorText: '#e5eaf3',
+              colorTextSecondary: '#8b98b0',
+            }
+          : {
+              colorBgContainer: '#ffffff',
+              colorBgElevated: '#ffffff',
+              colorBgLayout: '#f3f5f9',
+              colorBorder: '#e2e8f0',
+              colorPrimary: '#2f6bff',
+              colorText: '#0f172a',
+              colorTextSecondary: '#64748b',
+            },
+      }}
+    >
+      <HashRouter>
+        <div className={`min-h-screen ${isDark ? 'bg-[#0b0e14] text-[#e5eaf3]' : 'bg-[#f3f5f9] text-[#0f172a]'}`}>
+          <PullToRefresh />
+          <AnimatedRoutes />
+          <BottomMenu isDark={isDark} />
+        </div>
+      </HashRouter>
+    </ConfigProvider>
   )
 }
 
 function PullToRefresh() {
+  const location = useLocation()
   const start = useRef<number | null>(null)
   const distance = useRef(0)
   const [pull, setPull] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     const reset = () => {
@@ -57,21 +128,31 @@ function PullToRefresh() {
       setPull(0)
     }
     const begin = (event: TouchEvent) => {
-      if (!window.matchMedia('(max-width: 767px)').matches || window.scrollY > 0 || event.touches.length !== 1) return
+      if (refreshing || window.scrollY > 0 || event.touches.length !== 1) return
       const target = event.target as Element
       if (target.closest('input, button, canvas, textarea, select')) return
       start.current = event.touches[0].clientY
     }
     const move = (event: TouchEvent) => {
-      if (start.current === null) return
+      if (start.current === null || refreshing) return
       if (window.scrollY > 0 || event.touches.length !== 1) return reset()
       distance.current = Math.max(0, event.touches[0].clientY - start.current)
       setPull(Math.min(distance.current, 120))
     }
     const end = () => {
-      const refresh = distance.current >= 90
+      const shouldRefresh = distance.current >= 80
       reset()
-      if (refresh) window.location.reload()
+      if (!shouldRefresh) return
+      setRefreshing(true)
+      const detail = { pathname: location.pathname, handled: false, promises: [] as Promise<unknown>[] }
+      window.dispatchEvent(new CustomEvent('gann:pull-refresh', { detail }))
+      if (detail.handled) {
+        void Promise.allSettled(detail.promises).finally(() => {
+          window.setTimeout(() => setRefreshing(false), 300)
+        })
+      } else {
+        window.location.reload()
+      }
     }
     document.addEventListener('touchstart', begin, { passive: true })
     document.addEventListener('touchmove', move, { passive: true })
@@ -83,13 +164,13 @@ function PullToRefresh() {
       document.removeEventListener('touchend', end)
       document.removeEventListener('touchcancel', reset)
     }
-  }, [])
+  }, [location.pathname, refreshing])
 
-  if (pull < 15) return null
+  if (!refreshing && pull < 15) return null
   return (
-    <div role="status" className="pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-[60] flex justify-center md:hidden">
-      <span className="rounded-full border border-separator bg-surface px-4 py-2 text-sm text-foreground shadow-lg">
-        {pull >= 90 ? '松开刷新' : '下拉刷新'}
+    <div role="status" className="pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-[60] flex justify-center">
+      <span className="rounded-full border border-separator bg-surface/95 px-4 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-md">
+        {refreshing ? '正在刷新…' : pull >= 80 ? '松开刷新' : '下拉刷新'}
       </span>
     </div>
   )
@@ -115,29 +196,41 @@ function AnimatedRoutes() {
   )
 }
 
-function BottomMenu() {
+function BottomMenu({ isDark }: { isDark: boolean }) {
   const location = useLocation()
   const navigate = useNavigate()
 
   return (
-    <nav aria-label="主导航" className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[min(312px,calc(100%-2rem))] -translate-x-1/2">
-      <div className="grid grid-cols-5 gap-1 rounded-full border border-separator/60 bg-surface/85 p-1 shadow-lg backdrop-blur-2xl">
+    <nav
+      aria-label="主导航"
+      className={`fixed inset-x-0 bottom-0 z-50 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${
+        isDark
+          ? 'border-[#1f2838] bg-[#12161f]/95'
+          : 'border-slate-200 bg-white/95'
+      }`}
+    >
+      <div className="mx-auto grid h-[50px] max-w-xl grid-cols-5">
         {menuItems.map((item) => {
           const active = location.pathname === item.path
           return (
-            <Button
+            <button
               key={item.path}
-              size="sm"
-              variant="ghost"
-              onPress={() => navigate(item.path)}
+              type="button"
+              onClick={() => navigate(item.path)}
               aria-current={active ? 'page' : undefined}
-              className={`relative !h-12 !w-full !min-w-0 !max-w-none rounded-full !p-0 ${active ? 'bg-default text-accent' : 'text-foreground'}`}
+              className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                active
+                  ? isDark
+                    ? 'text-[#ff7a1a]'
+                    : 'text-[#2f6bff]'
+                  : isDark
+                    ? 'text-[#7c889e] hover:text-[#e5eaf3]'
+                    : 'text-slate-500 hover:text-slate-900'
+              }`}
             >
-              <span className="absolute inset-0 grid grid-rows-[20px_14px] content-center justify-items-center gap-0.5">
-                <Icon icon={item.icon} className="block size-5 shrink-0" aria-hidden="true" />
-                <span className="block w-full text-center text-[10px] font-medium leading-[14px]">{item.label}</span>
-              </span>
-            </Button>
+              <Icon icon={item.icon} className="block size-[18px] shrink-0" aria-hidden="true" />
+              <span className="text-[10px] font-medium leading-none">{item.label}</span>
+            </button>
           )
         })}
       </div>

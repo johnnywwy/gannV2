@@ -1,101 +1,443 @@
-import { useEffect, useState } from 'react'
+import { DeleteOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
+import { Button, Input, Spin, message } from 'antd'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Input, Label, TextField } from '@heroui/react'
+import { setGlobalAppTheme } from '../App'
 import { saveKLineActiveSymbol } from '../utils/kLineStore'
 
-type Stock = { id: number; symbol: string; name: string }
-type Group = { id: number; name: string; stocks: Stock[] }
-type SearchStock = { symbol: string; name: string; nameCn?: string; nameEn?: string }
-const API = 'https://n1-longbridge.johnnywwy.com/api/local-watchlist'
+const API_BASE = 'https://n1-longbridge.johnnywwy.com/api'
+const STOCKS_API_URL = `${API_BASE}/stocks`
+const WATCHLIST_SYMBOLS_API_URL = `${API_BASE}/watchlist/symbols`
+const SEARCH_API_URL = `${API_BASE}/securities/search`
+const WATCH_CACHE_KEY = 'gann_v2_watch_symbols_cache_v1'
+
+type CategoryKey = 'us' | 'hk' | 'cn'
+
+interface WatchItem {
+  ticker: string
+  name: string
+  market: string
+  category: CategoryKey
+  groupId: number | null
+}
+
+interface SearchStock {
+  symbol: string
+  name?: string
+  nameCn?: string
+  nameEn?: string
+  market?: string
+}
+
+const CATEGORY_TABS: Array<{ key: CategoryKey; label: string }> = [
+  { key: 'us', label: '美股' },
+  { key: 'hk', label: '港股' },
+  { key: 'cn', label: 'A股' },
+]
+
+function formatShortCode(symbol: string) {
+  return String(symbol || '').replace(/\.(US|SH|SZ|HK)$/i, '')
+}
+
+function inferCategory(symbol: string, rawCategory?: string): CategoryKey | null {
+  if (rawCategory === 'us' || rawCategory === 'hk' || rawCategory === 'cn') return rawCategory
+  if (symbol.endsWith('.US')) return 'us'
+  if (symbol.endsWith('.HK')) return 'hk'
+  if (symbol.endsWith('.SH') || symbol.endsWith('.SZ')) return 'cn'
+  return null
+}
+
+function parseLongbridgeStocks(payload: unknown): {
+  items: WatchItem[]
+  groupIds: Partial<Record<CategoryKey, number>>
+} {
+  const root = (payload as { data?: Record<string, unknown> })?.data ?? {}
+  const groups = Array.isArray(root.groups) ? (root.groups as Array<Record<string, unknown>>) : []
+  const groupIds: Partial<Record<CategoryKey, number>> = {}
+  for (const g of groups) {
+    const name = String(g.name || '').toLowerCase()
+    const id = Number(g.id)
+    if (!Number.isFinite(id)) continue
+    if (name === 'us') groupIds.us = id
+    else if (name === 'hk') groupIds.hk = id
+    else if (name === 'cn') groupIds.cn = id
+  }
+
+  const categories = (root.categories as Record<string, unknown>) ?? {}
+  const items: WatchItem[] = []
+  const seen = new Set<string>()
+
+  const pushRow = (raw: Record<string, unknown>, fallbackCat: CategoryKey) => {
+    const ticker = String(raw.ticker ?? raw.symbol ?? raw.code ?? '').trim().toUpperCase()
+    if (!ticker || seen.has(ticker)) return
+    const cat = inferCategory(ticker, fallbackCat)
+    if (!cat) return
+    seen.add(ticker)
+    const name = String(raw.nameCn || raw.name || raw.nameEn || ticker)
+    const market = String(raw.market || (cat === 'us' ? 'US' : cat === 'hk' ? 'HK' : 'CN'))
+    const gid = Number(raw.groupId ?? raw.group_id ?? groupIds[cat] ?? NaN)
+    items.push({
+      ticker,
+      name,
+      market,
+      category: cat,
+      groupId: Number.isFinite(gid) ? gid : groupIds[cat] ?? null,
+    })
+  }
+
+  for (const cat of ['us', 'hk', 'cn'] as const) {
+    const list = Array.isArray(categories[cat]) ? (categories[cat] as Array<Record<string, unknown>>) : []
+    for (const row of list) pushRow(row, cat)
+  }
+
+  return { items, groupIds }
+}
+
+function readCachedItems(): WatchItem[] {
+  try {
+    const raw = window.localStorage.getItem(WATCH_CACHE_KEY)
+    if (!raw) return []
+    const arr = JSON.parse(raw)
+    if (!Array.isArray(arr)) return []
+    return arr
+      .map((item: Record<string, unknown>) => {
+        const ticker = String(item.ticker || '').trim().toUpperCase()
+        const category = inferCategory(ticker, String(item.category || ''))
+        if (!ticker || !category) return null
+        return {
+          ticker,
+          name: String(item.name || ticker),
+          market: String(item.market || category.toUpperCase()),
+          category,
+          groupId: typeof item.groupId === 'number' ? item.groupId : null,
+        }
+      })
+      .filter((item): item is WatchItem => item !== null)
+  } catch {
+    return []
+  }
+}
 
 export default function WatchlistPage() {
-  const [groups, setGroups] = useState<Group[]>([])
-  const [selected, setSelected] = useState<number | null>(null)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const navigate = useNavigate()
+  const [messageApi, contextHolder] = message.useMessage()
+
+  const [items, setItems] = useState<WatchItem[]>(() => readCachedItems())
+  const [groupIds, setGroupIds] = useState<Partial<Record<CategoryKey, number>>>({})
+  const [activeCategory, setActiveCategory] = useState<CategoryKey>('us')
+  const [loading, setLoading] = useState(false)
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [busyTicker, setBusyTicker] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchStock[]>([])
   const [searching, setSearching] = useState(false)
-  const [searchError, setSearchError] = useState('')
-  const [groupEditor, setGroupEditor] = useState<'new' | number | null>(null)
-  const [groupName, setGroupName] = useState('')
-  const [quotes, setQuotes] = useState<Record<string, { price: string; previousClose: string }>>({})
-  const navigate = useNavigate()
-  const group = groups.find(item => item.id === selected) ?? groups[0]
-  async function request(path = '', method = 'GET', body?: unknown) {
-    const response = await fetch(API + path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20000) })
-    const payload = await response.json()
-    if (!response.ok || !payload.success) throw new Error(payload.message || '请求失败')
-    return payload
-  }
-  async function load() {
-    try { setGroups((await request()).data); setError('') } catch (e) { setError(String(e)) }
-  }
-  useEffect(() => { void request().then(data => setGroups(data.data)).catch(e => setError(String(e))) }, [])
+  const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'))
+
   useEffect(() => {
-    if (!adding || !query.trim()) return
+    const sync = () => setIsDark(document.documentElement.classList.contains('dark'))
+    window.addEventListener('gann:kline-theme-change', sync)
+    return () => window.removeEventListener('gann:kline-theme-change', sync)
+  }, [])
+
+  const loadStocks = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true)
+    try {
+      const res = await fetch(STOCKS_API_URL, { cache: 'no-store' })
+      if (!res.ok) throw new Error(`加载自选失败: ${res.status}`)
+      const payload = await res.json()
+      const parsed = parseLongbridgeStocks(payload)
+      setItems(parsed.items)
+      setGroupIds(parsed.groupIds)
+      try {
+        window.localStorage.setItem(WATCH_CACHE_KEY, JSON.stringify(parsed.items))
+      } catch {
+        // ignore quota errors
+      }
+    } catch (err) {
+      if (!silent) {
+        messageApi.error(err instanceof Error ? err.message : '加载自选失败')
+      }
+    } finally {
+      if (!silent) setLoading(false)
+    }
+  }, [messageApi])
+
+  useEffect(() => {
+    void loadStocks(items.length > 0)
+  }, [loadStocks])
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ handled: boolean; promises: Promise<unknown>[] }>).detail
+      if (!detail) return
+      detail.handled = true
+      detail.promises.push(loadStocks(true))
+    }
+    window.addEventListener('gann:pull-refresh', onPullRefresh)
+    return () => window.removeEventListener('gann:pull-refresh', onPullRefresh)
+  }, [loadStocks])
+
+  useEffect(() => {
+    if (!adding || !query.trim()) {
+      setResults([])
+      setSearching(false)
+      return
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setSearching(true)
-      setSearchError('')
-      void fetch(`https://n1-longbridge.johnnywwy.com/api/securities/search?q=${encodeURIComponent(query.trim())}&limit=20`, { signal: controller.signal })
-        .then(async response => { const payload = await response.json(); if (!response.ok || !payload.success) throw new Error(payload.message || '搜索失败'); return payload.data as SearchStock[] })
-        .then(items => { if (!controller.signal.aborted) setResults(items.filter(item => /\.(SH|SZ|US)$/.test(item.symbol))) })
-        .catch(e => { if (!controller.signal.aborted) setSearchError(String(e)) })
-        .finally(() => { if (!controller.signal.aborted) setSearching(false) })
-    }, 300)
-    return () => { clearTimeout(timer); controller.abort() }
+      void fetch(`${SEARCH_API_URL}?q=${encodeURIComponent(query.trim())}&limit=20`, {
+        signal: controller.signal,
+      })
+        .then(async res => {
+          const payload = await res.json()
+          if (!res.ok || !payload.success) throw new Error(payload.message || '搜索失败')
+          return (payload.data || []) as SearchStock[]
+        })
+        .then(list => {
+          if (!controller.signal.aborted) {
+            setResults(list.filter(item => /\.(US|HK|SH|SZ)$/i.test(item.symbol)))
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setResults([])
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false)
+        })
+    }, 280)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
   }, [adding, query])
-  useEffect(() => {
-    const refresh = () => { void request('/quotes').then(result => setQuotes(Object.fromEntries(result.data.map((quote: { symbol: string; price: string; previousClose: string }) => [quote.symbol, quote])))).catch(() => {}) }
-    refresh()
-    const timer = window.setInterval(refresh, 30000)
-    return () => clearInterval(timer)
-  }, [groups])
-  async function change(path: string, method: string, body?: unknown) {
-    setBusy(true)
-    try { await request(path, method, body); await load() } catch (e) { setError(String(e)) } finally { setBusy(false) }
+
+  const counts = useMemo(
+    () => ({
+      us: items.filter(i => i.category === 'us').length,
+      hk: items.filter(i => i.category === 'hk').length,
+      cn: items.filter(i => i.category === 'cn').length,
+    }),
+    [items]
+  )
+
+  const visibleItems = useMemo(
+    () => items.filter(i => i.category === activeCategory),
+    [items, activeCategory]
+  )
+
+  const handleAdd = async (stock: SearchStock) => {
+    const symbol = stock.symbol.toUpperCase()
+    const targetCat = inferCategory(symbol) ?? activeCategory
+    const targetGroupId = groupIds[targetCat] ?? null
+    setBusyTicker(symbol)
+    try {
+      const res = await fetch(WATCHLIST_SYMBOLS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, groupId: targetGroupId }),
+      })
+      const payload = await res.json().catch(() => null)
+      if (!res.ok || !payload?.success) throw new Error(payload?.message || '添加自选失败')
+      messageApi.success(`已添加 ${formatShortCode(symbol)}`)
+      setActiveCategory(targetCat)
+      await loadStocks(true)
+    } catch (err) {
+      messageApi.error(err instanceof Error ? err.message : '添加自选失败')
+    } finally {
+      setBusyTicker(null)
+    }
   }
-  function move(index: number, offset: number, type: 'stocks' | 'groups') {
-    const items = [...(type === 'groups' ? groups : group?.stocks ?? [])]
-    const next = index + offset
-    if (next < 0 || next >= items.length) return
-    ;[items[index], items[next]] = [items[next], items[index]]
-    void change('/order', 'PUT', { type, groupId: group?.id, ids: items.map(item => item.id) })
+
+  const handleRemove = async (item: WatchItem) => {
+    setBusyTicker(item.ticker)
+    try {
+      const res = await fetch(WATCHLIST_SYMBOLS_API_URL, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol: item.ticker, groupId: item.groupId ?? groupIds[item.category] ?? null }),
+      })
+      const payload = await res.json().catch(() => null)
+      if (!res.ok || !payload?.success) throw new Error(payload?.message || '删除失败')
+      setItems(prev => prev.filter(x => x.ticker !== item.ticker))
+      messageApi.success(`已删除 ${formatShortCode(item.ticker)}`)
+    } catch (err) {
+      messageApi.error(err instanceof Error ? err.message : '删除失败')
+    } finally {
+      setBusyTicker(null)
+    }
   }
-  return <main className="mx-auto min-h-screen max-w-4xl bg-background px-3 pb-36 pt-4 text-foreground sm:px-6">
-    <header className="mb-3 flex h-12 items-center justify-between"><h1 className="flex items-center gap-2 text-2xl font-semibold"><span className="text-accent" aria-hidden="true">♥</span>自选</h1><div className="flex items-center gap-1"><Button isIconOnly variant="ghost" aria-label={adding ? '关闭添加自选搜索' : '搜索并添加自选股'} aria-expanded={adding} isDisabled={!group} onPress={() => { setAdding(!adding); setQuery(''); setResults([]); setSearchError('') }}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5" strokeLinecap="round"/></svg></Button><Button size="sm" variant="ghost" onPress={() => setEditing(!editing)}>{editing ? '完成' : '管理'}</Button></div></header>
-    {groupEditor !== null && <form className="mb-4 flex items-end gap-2" onSubmit={event => { event.preventDefault(); if (!groupName.trim()) return; void change(groupEditor === 'new' ? '/groups' : `/groups/${groupEditor}`, groupEditor === 'new' ? 'POST' : 'PUT', { name: groupName.trim() }); setGroupEditor(null) }}><TextField className="min-w-0 flex-1" value={groupName} onChange={setGroupName}><Label>分组名称</Label><Input autoFocus maxLength={60} placeholder="输入分组名称" /></TextField><Button type="submit" size="sm" isDisabled={busy || !groupName.trim()}>保存</Button><Button size="sm" variant="ghost" onPress={() => setGroupEditor(null)}>取消</Button></form>}
-    {editing && <Button size="sm" variant="secondary" className="mb-3" onPress={() => { setGroupEditor('new'); setGroupName('') }}>新建分组</Button>}
-    {error && <p role="alert" className="mb-3 text-danger">{error}</p>}
-    <div className="mb-1 flex gap-5 overflow-x-auto border-b border-separator" aria-label="自选分组">{groups.map(item => <Button key={item.id} aria-pressed={group?.id === item.id} variant="ghost" className={`relative !h-12 shrink-0 !min-w-0 rounded-none !px-0 text-base ${group?.id === item.id ? 'font-semibold text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-[3px] after:rounded-full after:bg-accent' : 'text-muted'}`} onPress={() => { setSelected(item.id); setAdding(false) }}>{item.name}</Button>)}</div>
-    {group && <>
-      {adding && <section className="mb-4 rounded-2xl border border-separator bg-surface p-3">
-        <TextField value={query} onChange={value => { setQuery(value); setResults([]) }}><Label>搜索并添加自选股</Label><Input autoFocus placeholder="输入代码或名称，如 600519、茅台、AAPL" /></TextField>
-        <p className="mt-2 text-xs text-muted">添加到「{group.name}」· 选择结果即可添加</p>
-        {searching && <p role="status" className="py-3 text-sm text-muted">正在搜索…</p>}
-        {searchError && <p role="alert" className="py-3 text-sm text-danger">{searchError}</p>}
-        {!searching && query.trim() && !results.length && !searchError && <p className="py-3 text-sm text-muted">未找到匹配股票</p>}
-        <div className="max-h-72 overflow-y-auto">{results.map(stock => { const exists = group.stocks.some(item => item.symbol === stock.symbol); const name = stock.nameCn || stock.name || stock.nameEn || stock.symbol; return <Button key={stock.symbol} fullWidth variant="ghost" isDisabled={busy || exists} className="!h-auto min-h-14 justify-between rounded-lg py-2" onPress={() => void change(`/groups/${group.id}/stocks`, 'POST', { symbol: stock.symbol, name })}><span className="min-w-0 text-left"><span className="block truncate font-medium">{name}</span><span className="block text-xs text-muted">{stock.symbol}</span></span><span className="text-xs text-accent">{exists ? '已添加' : '添加'}</span></Button> })}</div>
-      </section>}
-      <div className={`mb-4 flex flex-wrap gap-2 ${editing ? '' : 'hidden'}`}>
-        <Button size="sm" variant="ghost" onPress={() => { setGroupEditor(group.id); setGroupName(group.name) }}>改名</Button>
-        <Button size="sm" variant="ghost" onPress={() => move(groups.indexOf(group), -1, 'groups')}>分组前移</Button>
-        <Button size="sm" variant="ghost" onPress={() => move(groups.indexOf(group), 1, 'groups')}>分组后移</Button>
-        <Button size="sm" variant="ghost" onPress={() => { if (confirm(`删除“${group.name}”及其中自选？`)) void change(`/groups/${group.id}`, 'DELETE') }}>删除分组</Button>
+
+  return (
+    <main className="mx-auto min-h-screen max-w-4xl px-3 pt-3 pb-20 sm:px-5">
+      {contextHolder}
+
+      {/* Futu Mobile Style Top Bar */}
+      <header className="mb-2 flex h-11 items-center justify-between">
+        <h1 className="text-xl font-bold tracking-tight text-foreground">自选</h1>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setGlobalAppTheme(isDark ? 'light' : 'dark')}
+            className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+              isDark
+                ? 'bg-[#1b2230] text-[#cbd5e1] hover:bg-[#242e42]'
+                : 'bg-slate-200/80 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            {isDark ? '白色' : '暗黑'}
+          </button>
+          <Button
+            size="small"
+            type={adding ? 'primary' : 'text'}
+            icon={<SearchOutlined />}
+            onClick={() => {
+              setAdding(v => !v)
+              setQuery('')
+              setResults([])
+            }}
+          />
+          <Button size="small" type="text" onClick={() => setEditing(v => !v)}>
+            {editing ? '完成' : '管理'}
+          </Button>
+        </div>
+      </header>
+
+      {/* Futu Style Category Tabs */}
+      <div className="mb-2 flex items-center gap-6 border-b border-separator">
+        {CATEGORY_TABS.map(tab => {
+          const active = activeCategory === tab.key
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveCategory(tab.key)}
+              className={`relative pb-2.5 text-sm font-medium transition ${
+                active
+                  ? isDark
+                    ? 'text-[#f8fafc] after:absolute after:inset-x-0 after:bottom-0 after:h-[2.5px] after:rounded-full after:bg-[#ff7a1a]'
+                    : 'text-slate-900 after:absolute after:inset-x-0 after:bottom-0 after:h-[2.5px] after:rounded-full after:bg-[#2f6bff]'
+                  : 'text-muted hover:text-foreground'
+              }`}
+            >
+              {tab.label}
+              <span className="ml-1 text-xs opacity-70">{counts[tab.key]}</span>
+            </button>
+          )
+        })}
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)_88px_80px] gap-2 border-b border-separator py-3 text-right text-xs text-muted"><span className="text-left">名称 / 代码</span><span>价格</span><span>涨跌幅</span></div>
-      <div>{group.stocks.map((stock, index) => <div key={stock.id} className={`${editing ? 'flex' : 'grid grid-cols-[minmax(0,1fr)_88px_80px]'} min-h-[76px] items-center gap-2 border-b border-separator/60 py-3`}>
-        <button className="min-w-0 flex-1 text-left" onClick={() => { saveKLineActiveSymbol({ ticker: stock.symbol }); navigate('/kline') }}><span className="block truncate text-[17px] font-medium leading-6">{stock.name}</span><span className="mt-1 block text-[13px] leading-5 text-muted">{stock.symbol.replace(/\.(SH|SZ|US)$/, '')}<span className="ml-1.5 text-[10px]">{stock.symbol.endsWith('.US') ? '美股' : 'A股'}</span></span></button>
-        {!editing && <><span className={`text-right text-[18px] font-medium tabular-nums ${quotes[stock.symbol] ? Number(quotes[stock.symbol].price) >= Number(quotes[stock.symbol].previousClose) ? 'text-danger' : 'text-success' : 'text-muted'}`}>{quotes[stock.symbol] ? Number(quotes[stock.symbol].price).toFixed(3) : '—'}</span><span className={`rounded px-1 py-1.5 text-center text-[15px] font-medium tabular-nums ${quotes[stock.symbol] ? Number(quotes[stock.symbol].price) >= Number(quotes[stock.symbol].previousClose) ? 'bg-danger text-white' : 'bg-success text-white' : 'text-muted'}`}>{quotes[stock.symbol] && Number(quotes[stock.symbol].previousClose) > 0 ? `${Number(quotes[stock.symbol].price) >= Number(quotes[stock.symbol].previousClose) ? '+' : ''}${((Number(quotes[stock.symbol].price) / Number(quotes[stock.symbol].previousClose) - 1) * 100).toFixed(2)}%` : '暂无行情'}</span></>}
-        {editing && <><Button size="sm" isIconOnly aria-label={`${stock.name}上移`} isDisabled={busy || index === 0} variant="ghost" onPress={() => move(index, -1, 'stocks')}>↑</Button>
-        <Button size="sm" isIconOnly aria-label={`${stock.name}下移`} isDisabled={busy || index === group.stocks.length - 1} variant="ghost" onPress={() => move(index, 1, 'stocks')}>↓</Button>
-        <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => { if (confirm(`删除 ${stock.name}？`)) void change(`/stocks/${stock.id}`, 'DELETE') }}>删除</Button></>}
-      </div>)}</div>
-      {!group.stocks.length && <p className="py-12 text-center text-muted">暂无自选，添加第一只股票</p>}
-      <p className="pt-3 text-[11px] text-muted">共享自选 · 行情来源：长桥 · 非交易页面</p>
-    </>}
-  </main>
+
+      {/* Search & Add Box */}
+      {adding && (
+        <section className="mb-3 rounded-xl border border-separator bg-surface p-3">
+          <Input
+            autoFocus
+            allowClear
+            prefix={<SearchOutlined className="text-muted" />}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="搜索代码或名称，如 SPY、英伟达、腾讯、AAPL"
+          />
+          {query.trim() && (
+            <div className="mt-2 max-h-64 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {searching ? (
+                <div className="flex items-center justify-center py-4 text-xs text-muted">
+                  <Spin size="small" />
+                  <span className="ml-2">正在搜索…</span>
+                </div>
+              ) : results.length ? (
+                results.map(stock => {
+                  const exists = items.some(i => i.ticker === stock.symbol.toUpperCase())
+                  const displayName = stock.nameCn || stock.name || stock.nameEn || stock.symbol
+                  return (
+                    <div
+                      key={stock.symbol}
+                      className="flex items-center justify-between gap-2 border-b border-separator/50 py-2 last:border-b-0"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-foreground">{displayName}</div>
+                        <div className="text-xs text-muted">{formatShortCode(stock.symbol)}</div>
+                      </div>
+                      <Button
+                        size="small"
+                        type={exists ? 'default' : 'primary'}
+                        disabled={exists || busyTicker === stock.symbol.toUpperCase()}
+                        loading={busyTicker === stock.symbol.toUpperCase()}
+                        icon={!exists ? <PlusOutlined /> : undefined}
+                        onClick={() => void handleAdd(stock)}
+                      >
+                        {exists ? '已添加' : '添加'}
+                      </Button>
+                    </div>
+                  )
+                })
+              ) : (
+                <div className="py-3 text-center text-xs text-muted">未找到匹配标的</div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Column Header */}
+      <div className="flex items-center justify-between border-b border-separator/70 py-1.5 text-[11px] text-muted">
+        <span>名称 / 代码</span>
+        <span>{editing ? '操作' : '市场'}</span>
+      </div>
+
+      {/* Watchlist Rows */}
+      {loading && items.length === 0 ? (
+        <div className="flex justify-center py-14">
+          <Spin />
+        </div>
+      ) : visibleItems.length ? (
+        <div>
+          {visibleItems.map(item => (
+            <div
+              key={item.ticker}
+              className="flex min-h-[58px] items-center justify-between gap-3 border-b border-separator/50 py-2"
+            >
+              <button
+                type="button"
+                className="min-w-0 flex-1 text-left"
+                onClick={() => {
+                  saveKLineActiveSymbol({ ticker: item.ticker })
+                  navigate('/kline')
+                }}
+              >
+                <div className="truncate text-[15px] font-medium text-foreground">{item.name}</div>
+                <div className="mt-0.5 text-xs text-muted">{formatShortCode(item.ticker)}</div>
+              </button>
+
+              {editing ? (
+                <Button
+                  danger
+                  size="small"
+                  type="text"
+                  icon={<DeleteOutlined />}
+                  loading={busyTicker === item.ticker}
+                  onClick={() => void handleRemove(item)}
+                >
+                  删除
+                </Button>
+              ) : (
+                <span
+                  className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
+                    isDark ? 'bg-[#1b2230] text-[#8b98b0]' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {item.market}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="py-14 text-center text-sm text-muted">
+          当前分组暂无自选，点击右上角搜索添加
+        </div>
+      )}
+    </main>
+  )
 }
