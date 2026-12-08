@@ -356,29 +356,11 @@ const ORB_INDICATOR = "ORB";
 const ORB_RANGE_MINUTES = 30;
 const GANN_PROJECTION_LOOP = 9;
 const GANN_PROJECTION_POINT_LIMIT = 10;
-const visibleStockCategoryValues = new Set([
-  "us",
-  "cn",
-  "hk",
-  "ntpSignals",
-  "lmacdSignals",
-  "confluenceSignals",
-  "weeklyNtpSignals",
-  "weeklyLmacdSignals",
-  "weeklyConfluenceSignals",
-]);
+const visibleStockCategoryValues = new Set(["us", "hk", "cn"]);
 const stockCategoryOptions = [
   { label: "美股", value: "us" },
-  { label: "A股", value: "cn" },
   { label: "港股", value: "hk" },
-  { label: "NTP", value: "ntpSignals" },
-  { label: "LMACD", value: "lmacdSignals" },
-  { label: "共振", value: "confluenceSignals" },
-  { label: "周NTP", value: "weeklyNtpSignals" },
-  { label: "周LMACD", value: "weeklyLmacdSignals" },
-  { label: "周共振", value: "weeklyConfluenceSignals" },
-  { label: "期权", value: "usOptions" },
-  { label: "其他", value: "other" },
+  { label: "A股", value: "cn" },
 ];
 const inflightMarketRequests = new Map<
   string,
@@ -2318,21 +2300,10 @@ function WatchlistCard({
 }) {
   const [activeCategory, setActiveCategory] = useState("us");
   const [keyword, setKeyword] = useState("");
-  const visibleCategoryOptions = stockCategoryOptions
-    .map((option) => ({
-      ...option,
-      count: symbols.filter((item) => item.category === option.value).length,
-    }))
-    .filter(
-      (option) =>
-        option.count > 0 ||
-        option.value === "ntpSignals" ||
-        option.value === "lmacdSignals" ||
-        option.value === "confluenceSignals" ||
-        option.value === "weeklyNtpSignals" ||
-        option.value === "weeklyLmacdSignals" ||
-        option.value === "weeklyConfluenceSignals",
-    );
+  const visibleCategoryOptions = stockCategoryOptions.map((option) => ({
+    ...option,
+    count: symbols.filter((item) => item.category === option.value).length,
+  }));
   const selectedCategory = visibleCategoryOptions.some(
     (option) => option.value === activeCategory,
   )
@@ -2499,7 +2470,7 @@ function WatchlistCard({
       </div>
 
       {/* Stock rows */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {loading && (
           <div className="px-3 py-2 text-xs text-[#64748b]">加载中...</div>
         )}
