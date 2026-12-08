@@ -726,8 +726,8 @@ export default function AshareSignalScannerPanel({ market = "cn" }: { market?: M
           children: (
             <div className="space-y-4">
               {strategy === "ntp" && ntpSignalCounts && (
-                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
-                  <Typography.Text strong className="text-red-700">NTP 信号筛选</Typography.Text>
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 dark:border-red-900/50 dark:bg-red-950/30">
+                  <Typography.Text strong className="!text-red-700 dark:!text-red-300">NTP 信号筛选</Typography.Text>
                   <Select<NtpSignalFilter>
                     aria-label="筛选NTP买入信号"
                     value={ntpSignalFilter}
@@ -957,8 +957,8 @@ export default function AshareSignalScannerPanel({ market = "cn" }: { market?: M
                     }
                   >
                     <div className="mb-4 space-y-3">
-                      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
-                        <Typography.Text strong className="text-blue-700">触发日过滤</Typography.Text>
+                      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-900/50 dark:bg-blue-950/30">
+                        <Typography.Text strong className="!text-blue-700 dark:!text-blue-300">触发日过滤</Typography.Text>
                         <Select
                           aria-label="选择盈亏跟踪触发日期"
                           value={performanceDate}

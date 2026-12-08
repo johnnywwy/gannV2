@@ -1974,7 +1974,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     >
       <main
         style={{ colorScheme: isDark ? "dark" : "light" }}
-        className={`fixed inset-0 h-dvh w-screen overflow-hidden pb-[calc(51px+env(safe-area-inset-bottom))] ${
+        className={`fixed inset-0 h-dvh w-screen overflow-hidden pb-[calc(55px+max(0.625rem,env(safe-area-inset-bottom)))] ${
           isDark ? "bg-[#0b0e14] text-[#e5eaf3]" : "bg-[#f3f5f9] text-[#0f172a]"
         }`}
       >

@@ -133,13 +133,15 @@ function formatQuotePrice(price: number) {
   return price >= 1000 ? price.toFixed(2) : price.toFixed(3)
 }
 
+type SparklinePayload = number[] | { points: number[]; progress?: number }
+
 function MiniSparkline({
-  points,
+  data,
   previousClose,
   isUp,
   idKey,
 }: {
-  points: number[]
+  data?: SparklinePayload
   previousClose?: number
   isUp: boolean
   idKey: string
@@ -147,6 +149,11 @@ function MiniSparkline({
   const width = 62
   const height = 26
   const strokeColor = isUp ? '#f23645' : '#00b87c'
+  const points = Array.isArray(data) ? data : data?.points || []
+  const progress =
+    !Array.isArray(data) && typeof data?.progress === 'number' && data.progress > 0
+      ? Math.min(1, Math.max(0.05, data.progress))
+      : 1
 
   if (!points || points.length < 2) {
     return (
@@ -161,15 +168,17 @@ function MiniSparkline({
   const maxVal = Math.max(...allValues)
   const range = maxVal - minVal || 1
   const padY = 3
+  const plotWidth = Math.max(4, (width - 2) * progress)
 
   const toY = (v: number) => padY + ((maxVal - v) / range) * (height - padY * 2)
   const coords = points.map((v, idx) => {
-    const x = (idx / (points.length - 1)) * (width - 2) + 1
+    const x = 1 + (idx / (points.length - 1)) * plotWidth
     const y = toY(v)
     return `${x.toFixed(1)},${y.toFixed(1)}`
   })
+  const endX = (1 + plotWidth).toFixed(1)
   const linePoints = coords.join(' ')
-  const areaPoints = `1,${height} ${linePoints} ${width - 1},${height}`
+  const areaPoints = `1,${height} ${linePoints} ${endX},${height}`
   const prevY = Number.isFinite(previousClose) ? toY(previousClose as number) : null
   const gradId = `sp-${idKey.replace(/[^a-zA-Z0-9]/g, '')}`
 
@@ -213,7 +222,7 @@ export default function WatchlistPage() {
   const [items, setItems] = useState<WatchItem[]>(() => readCachedItems())
   const [groupIds, setGroupIds] = useState<Partial<Record<CategoryKey, number>>>({})
   const [quotes, setQuotes] = useState<Record<string, QuoteItem>>({})
-  const [sparklines, setSparklines] = useState<Record<string, number[]>>({})
+  const [sparklines, setSparklines] = useState<Record<string, SparklinePayload>>({})
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('us')
   const [sortField, setSortField] = useState<SortField>('default')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
@@ -261,7 +270,7 @@ export default function WatchlistPage() {
       )
       const json = await res.json()
       if (!res.ok || !json?.success || !json.data) return
-      setSparklines(prev => ({ ...prev, ...(json.data as Record<string, number[]>) }))
+      setSparklines(prev => ({ ...prev, ...(json.data as Record<string, SparklinePayload>) }))
     } catch {
       // ignore transient sparkline errors
     }
@@ -633,7 +642,7 @@ export default function WatchlistPage() {
                   }}
                 >
                   <MiniSparkline
-                    points={sparklines[item.ticker] || []}
+                    data={sparklines[item.ticker]}
                     previousClose={q?.previousClose}
                     isUp={isUp}
                     idKey={item.ticker}

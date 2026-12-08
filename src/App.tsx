@@ -203,7 +203,7 @@ function BottomMenu({ isDark }: { isDark: boolean }) {
   return (
     <nav
       aria-label="主导航"
-      className={`fixed inset-x-0 bottom-0 z-50 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${
+      className={`fixed inset-x-0 bottom-0 z-50 border-t pt-1 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur-xl ${
         isDark
           ? 'border-[#1f2838] bg-[#12161f]/95'
           : 'border-slate-200 bg-white/95'

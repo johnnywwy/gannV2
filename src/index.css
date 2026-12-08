@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@custom-variant dark (&:where(.dark, .dark *));
 @import '@heroui/styles';
 
 :root {
@@ -139,7 +140,6 @@ html.dark .scanner-stock-code {
   .scanner-data-table .ant-table-thead > tr > th,
   .scanner-data-table .ant-table-tbody > tr > td { padding: 10px 4px; }
   .scanner-data-table .ant-tag { margin-inline-end: 0; padding-inline: 4px; font-size: 11px; white-space: normal; }
-  .scanner-data-table .ant-table-row-expand-icon { min-width: 22px; min-height: 22px; }
   .scanner-row-details { padding: 6px 4px; }
   .scanner-row-details .ant-descriptions-item-label { width: 90px; color: #64748b; }
   .scanner-row-details .ant-descriptions-item-content { overflow-wrap: anywhere; }
