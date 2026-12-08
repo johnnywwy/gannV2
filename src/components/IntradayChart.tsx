@@ -98,6 +98,8 @@ export default function IntradayChart({
 }: IntradayChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const onQuoteUpdateRef = useRef(onQuoteUpdate);
+  onQuoteUpdateRef.current = onQuoteUpdate;
   const [lines, setLines] = useState<IntradayLinePoint[]>([]);
   const [fetchedPrevClose, setFetchedPrevClose] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -162,12 +164,12 @@ export default function IntradayChart({
         }
 
         setLines(parsed);
-        if (parsed.length > 0 && onQuoteUpdate) {
+        if (parsed.length > 0 && onQuoteUpdateRef.current) {
           const last = parsed[parsed.length - 1];
           const base = nextPrevClose && nextPrevClose > 0 ? nextPrevClose : parsed[0].price;
           const change = last.price - base;
           const changePercent = base > 0 ? (change / base) * 100 : 0;
-          onQuoteUpdate({
+          onQuoteUpdateRef.current({
             price: last.price,
             previousClose: base,
             change,
@@ -182,7 +184,7 @@ export default function IntradayChart({
         if (!silent) setLoading(false);
       }
     },
-    [symbol, propPrevClose, onQuoteUpdate],
+    [symbol, propPrevClose],
   );
 
   useEffect(() => {
