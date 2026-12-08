@@ -216,7 +216,7 @@ export default function IntradaySignalPage() {
       const json = await res.json()
       if (!res.ok || !json.success) throw new Error(json.message || '保存失败')
       applyStatus(json.data)
-      messageApi.success('日内配置已保存到数据库并实时生效')
+      messageApi.success('配置已保存并立即生效')
     } catch (err) {
       messageApi.error(err instanceof Error ? err.message : '保存失败')
     } finally {
@@ -312,7 +312,7 @@ export default function IntradaySignalPage() {
       <Space direction="vertical" size="middle" className="w-full">
         <Card
           size="small"
-          title="1. 本机推送订阅（复用现有 PWA 推送，无需装 App）"
+          title="1. 本机推送订阅"
           extra={
             <Tag color={status?.webPush?.subscriptionCount ? 'green' : 'default'}>
               已绑定 {status?.webPush?.subscriptionCount ?? 0} 台设备
@@ -352,7 +352,7 @@ export default function IntradaySignalPage() {
 
         <Card
           size="small"
-          title="2. 日内监控设置（保存到服务器 SQLite，保存即热生效）"
+          title="2. 日内监控设置"
           extra={
             <Space>
               <span className="text-xs text-muted">总开关</span>
