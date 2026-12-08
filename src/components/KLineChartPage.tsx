@@ -215,20 +215,29 @@ const defaultSymbol = {
 };
 
 const API_BASE = "https://n1-longbridge.johnnywwy.com/api";
+const WS_KLINE_BASE = "wss://n1-longbridge.johnnywwy.com/ws/kline";
 const STOCKS_API_URL = `${API_BASE}/stocks`;
 const WATCHLIST_SYMBOLS_API_URL = `${API_BASE}/watchlist/symbols`;
 const SECURITY_SEARCH_API_URL = `${API_BASE}/securities/search`;
 const MARKET_API_BASE = `${API_BASE}/kline`;
-const MIN_KLINE_REQUEST_COUNT = 1000;
+const INIT_KLINE_REQUEST_COUNT = 300;
+const HISTORY_KLINE_REQUEST_COUNT = 500;
+const MIN_KLINE_REQUEST_COUNT = 300;
 const MAX_KLINE_REQUEST_COUNT = 12_000;
 const DAILY_REQUEST_WINDOW_DAYS = 10_000;
 const HOUR_REQUEST_WINDOW_DAYS = 120;
 const MINUTE_REQUEST_WINDOW_DAYS = 7;
 const HISTORY_LOAD_DEBOUNCE_MS = 280;
-const REQUEST_NOW_BUCKET_MS = 10_000;
+const REQUEST_NOW_BUCKET_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MARKET_REQUEST_CACHE_MS = 5_000;
-const MARKET_POLL_INTERVAL_MS = 10_000;
+const MARKET_REQUEST_CACHE_MS = 60_000;
+const MARKET_REQUEST_CACHE_MAX = 60;
+const WATCH_SYMBOLS_CACHE_KEY = "gann_v2_watch_symbols_cache_v1";
+const PREFETCH_PERIODS: Period[] = [
+  { type: "minute", span: 1 },
+  { type: "minute", span: 5 },
+  { type: "day", span: 1 },
+];
 const MAX_SCROLL_DISTANCE = 10_000_000;
 const KLINE_RIGHT_OFFSET = 96;
 const KLINE_MAX_RIGHT_OFFSET = 720;
@@ -878,11 +887,25 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   }
 
   const loadWatchSymbols = async (options?: { preserveActive?: boolean }) => {
-    setWatchlistLoading(true);
+    const cached = readCachedWatchSymbols();
+    if (cached.length > 0 && watchSymbols.length === 0) {
+      setWatchSymbols(cached);
+      setActiveSymbol((current) => {
+        const storedTicker = readKLineActiveSymbol()?.ticker;
+        const preferredTicker = options?.preserveActive
+          ? current.ticker
+          : storedTicker ?? current.ticker;
+        const matched = cached.find((item) => item.ticker === preferredTicker);
+        return matched ?? cached[0];
+      });
+    } else if (cached.length === 0) {
+      setWatchlistLoading(true);
+    }
     setWatchlistError(null);
     try {
       const stocks = await fetchWatchSymbols();
       if (stocks.length > 0) {
+        saveCachedWatchSymbols(stocks);
         setWatchSymbols(stocks);
         setActiveSymbol((current) => {
           const storedTicker = readKLineActiveSymbol()?.ticker;
@@ -898,8 +921,10 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
       return stocks;
     } catch (error) {
       console.warn("Stock list api fallback", error);
-      setWatchlistError("自选股接口加载失败");
-      setWatchSymbols([]);
+      if (cached.length === 0) {
+        setWatchlistError("自选股接口加载失败");
+        setWatchSymbols([]);
+      }
       throw error;
     } finally {
       setWatchlistLoading(false);
@@ -1100,7 +1125,118 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     if (!chart) return;
     chartRef.current = chart;
     if (version === 2) chart.setBarSpace(Math.max(2, (host.clientWidth - 52) / 86));
+    const activeSockets = new Map<
+      string,
+      {
+        socket: WebSocket | null;
+        pingTimer: number | null;
+        reconnectTimer: number | null;
+        disposed: boolean;
+      }
+    >();
+
+    const closeWsEntry = (key: string) => {
+      const entry = activeSockets.get(key);
+      if (!entry) return;
+      entry.disposed = true;
+      if (entry.pingTimer !== null) window.clearInterval(entry.pingTimer);
+      if (entry.reconnectTimer !== null) window.clearTimeout(entry.reconnectTimer);
+      entry.socket?.close();
+      activeSockets.delete(key);
+    };
+
     chart.setDataLoader({
+      subscribeBar: ({ symbol: currentSymbol, period, callback }) => {
+        const ticker = currentSymbol.ticker;
+        const apiPeriod = periodToApiPeriod(period);
+        if (!ticker || !apiPeriod) return;
+        const key = `${ticker}|${apiPeriod}`;
+        closeWsEntry(key);
+
+        const entry = {
+          socket: null as WebSocket | null,
+          pingTimer: null as number | null,
+          reconnectTimer: null as number | null,
+          disposed: false,
+        };
+        activeSockets.set(key, entry);
+
+        let attempt = 0;
+        const connect = () => {
+          if (entry.disposed) return;
+          const wsUrl = `${WS_KLINE_BASE}/${encodeURIComponent(apiPeriod)}/${encodeURIComponent(ticker)}?count=${INIT_KLINE_REQUEST_COUNT}`;
+          try {
+            entry.socket = new WebSocket(wsUrl);
+          } catch {
+            return;
+          }
+
+          entry.socket.onopen = () => {
+            attempt = 0;
+            if (entry.pingTimer !== null) window.clearInterval(entry.pingTimer);
+            entry.pingTimer = window.setInterval(() => {
+              if (entry.socket?.readyState === WebSocket.OPEN) {
+                entry.socket.send("ping");
+              }
+            }, 25_000);
+          };
+
+          entry.socket.onmessage = (event) => {
+            if (entry.disposed) return;
+            try {
+              const msg = JSON.parse(String(event.data || "{}"));
+              if (msg?.type !== "candlestick") return;
+              const rawBar = msg?.data?.candlestick;
+              if (!rawBar) return;
+              const bar = normalizeApiBar(rawBar as Record<string, unknown>, {
+                ntpSignals: new Map(),
+                lmacdValues: new Map(),
+                lmacdSignals: new Map(),
+              });
+              if (!bar) return;
+
+              const existing = marketBarsRef.current;
+              const last = existing.at(-1);
+              if (last && last.timestamp === bar.timestamp) {
+                existing[existing.length - 1] = { ...last, ...bar };
+              } else if (!last || bar.timestamp > last.timestamp) {
+                existing.push(bar);
+              }
+              callback(bar);
+
+              const cacheKey = getInitCacheKey(ticker, apiPeriod, adjustTypeRef.current);
+              const cached = marketRequestCache.get(cacheKey);
+              if (cached) {
+                cached.data = { ...cached.data, bars: [...existing] };
+                cached.expiresAt = Date.now() + MARKET_REQUEST_CACHE_MS;
+              }
+            } catch {
+              // ignore malformed frames
+            }
+          };
+
+          entry.socket.onclose = () => {
+            if (entry.pingTimer !== null) {
+              window.clearInterval(entry.pingTimer);
+              entry.pingTimer = null;
+            }
+            if (entry.disposed) return;
+            const delay = Math.min(15_000, 3_000 * Math.pow(2, attempt));
+            attempt += 1;
+            entry.reconnectTimer = window.setTimeout(connect, delay);
+          };
+
+          entry.socket.onerror = () => {
+            entry.socket?.close();
+          };
+        };
+
+        connect();
+      },
+      unsubscribeBar: ({ symbol: currentSymbol, period }) => {
+        const key = `${currentSymbol.ticker}|${periodToApiPeriod(period)}`;
+        closeWsEntry(key);
+      },
       getBars: async ({
         type,
         timestamp,
@@ -1225,6 +1361,9 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
       if (historyLoadTimerRef.current !== null) {
         window.clearTimeout(historyLoadTimerRef.current);
       }
+      for (const key of Array.from(activeSockets.keys())) {
+        closeWsEntry(key);
+      }
       observer.disconnect();
       dispose(chart);
       chartRef.current = null;
@@ -1293,21 +1432,17 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   }, [activePeriod, periodValue]);
 
   useEffect(() => {
-    if (!autoRefreshEnabled) return;
-    if (activePeriod.period.type !== "minute") return;
-
-    const timer = window.setInterval(() => {
-      marketRequestCache.clear();
-      chartRef.current?.resetData();
-    }, MARKET_POLL_INTERVAL_MS);
-
-    return () => window.clearInterval(timer);
-  }, [
-    activePeriod.period.type,
-    activePeriod.period.span,
-    activeSymbol.ticker,
-    autoRefreshEnabled,
-  ]);
+    const ticker = activeSymbol.ticker;
+    const currentApiPeriod = periodToApiPeriod(activePeriod.period);
+    if (!ticker) return;
+    const timer = window.setTimeout(() => {
+      for (const p of PREFETCH_PERIODS) {
+        if (periodToApiPeriod(p) === currentApiPeriod) continue;
+        void fetchMarketBars(ticker, p, "init", null, adjustTypeRef.current).catch(() => {});
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [activeSymbol.ticker, activePeriod.period]);
 
   useEffect(() => {
     showDailyTrendSegmentsRef.current = showDailyTrendSegments;
@@ -2249,6 +2384,25 @@ function SettingRow({
   );
 }
 
+function readCachedWatchSymbols(): WatchSymbol[] {
+  try {
+    const raw = window.localStorage.getItem(WATCH_SYMBOLS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as WatchSymbol[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedWatchSymbols(stocks: WatchSymbol[]) {
+  try {
+    window.localStorage.setItem(WATCH_SYMBOLS_CACHE_KEY, JSON.stringify(stocks.slice(0, 600)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 async function fetchWatchSymbols() {
   const response = await fetch(STOCKS_API_URL, { cache: "no-store" });
   if (!response.ok) {
@@ -2972,6 +3126,24 @@ function dedupeProjectionLines(
   });
 }
 
+function getInitCacheKey(ticker: string, apiPeriod: string, adjustType: AdjustType) {
+  return `init|${ticker}|${apiPeriod}|${adjustType}`;
+}
+
+function setMarketCacheEntry(
+  key: string,
+  data: { bars: KLineData[]; more: DataLoadMore },
+) {
+  if (marketRequestCache.size >= MARKET_REQUEST_CACHE_MAX && !marketRequestCache.has(key)) {
+    const oldestKey = marketRequestCache.keys().next().value;
+    if (oldestKey) marketRequestCache.delete(oldestKey);
+  }
+  marketRequestCache.set(key, {
+    expiresAt: Date.now() + MARKET_REQUEST_CACHE_MS,
+    data,
+  });
+}
+
 async function fetchMarketBars(
   ticker: string,
   period: Period,
@@ -2989,12 +3161,16 @@ async function fetchMarketBars(
     `${MARKET_API_BASE}/${apiPeriod}/${encodeURIComponent(ticker)}`,
   );
   url.searchParams.set("count", String(count));
-  url.searchParams.set("refresh", "1");
-  if (from !== undefined) url.searchParams.set("from", String(from));
-  url.searchParams.set("to", String(to));
+  // Use cached backend response on initial paint for speed; WebSocket streams live updates.
+  url.searchParams.set("refresh", loadType === "init" ? "0" : "1");
+  if (loadType !== "init" && from !== undefined) url.searchParams.set("from", String(from));
+  if (loadType !== "init" && to !== undefined) url.searchParams.set("to", String(to));
   url.searchParams.set("adjust", String(adjustType));
 
-  const requestKey = url.toString();
+  const requestKey =
+    loadType === "init"
+      ? getInitCacheKey(ticker, apiPeriod, adjustType)
+      : url.toString();
   const cachedRequest = marketRequestCache.get(requestKey);
   if (cachedRequest && cachedRequest.expiresAt > Date.now()) {
     return cachedRequest.data;
@@ -3041,10 +3217,7 @@ async function fetchMarketBars(
         more: getMarketLoadMore(loadType, bars.length),
       };
 
-      marketRequestCache.set(requestKey, {
-        expiresAt: Date.now() + MARKET_REQUEST_CACHE_MS,
-        data: result,
-      });
+      setMarketCacheEntry(requestKey, result);
 
       return result;
     })
@@ -3065,10 +3238,14 @@ function getMarketRequestRange(
   const step = periodToMilliseconds(period);
   const span = getRequestTimeSpan(period, step);
 
+  if (loadType === "init") {
+    return { from: undefined, to: undefined, count: INIT_KLINE_REQUEST_COUNT };
+  }
+
   if (loadType === "forward" && anchorTimestamp) {
     const to = anchorTimestamp - 1;
     const from = Math.max(0, to - span);
-    return { from, to, count: getRequestCount(period, from, to) };
+    return { from, to, count: Math.min(HISTORY_KLINE_REQUEST_COUNT, getRequestCount(period, from, to)) };
   }
 
   if ((loadType === "backward" || loadType === "update") && anchorTimestamp) {
@@ -3078,7 +3255,7 @@ function getMarketRequestRange(
   }
 
   const from = Math.max(0, now - span);
-  return { from, to: now, count: getRequestCount(period, from, now) };
+  return { from, to: now, count: INIT_KLINE_REQUEST_COUNT };
 }
 
 function getRequestNow() {
