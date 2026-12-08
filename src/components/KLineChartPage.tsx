@@ -476,42 +476,20 @@ const priceGapOverlay: OverlayTemplate<PriceGapOverlayData> = {
   needDefaultPointFigure: false,
   needDefaultXAxisFigure: false,
   needDefaultYAxisFigure: false,
-  createPointFigures: ({ overlay, coordinates, bounding }) => {
+  createPointFigures: ({ coordinates, bounding }) => {
     if (coordinates.length < 2) return [];
     const [start, end] = coordinates;
     if (!start || !end) return [];
     const leftX = Math.max(0, start.x);
-    if (leftX > bounding.width) return [];
-    const rightX = Math.max(leftX + 12, bounding.width);
+    const rightX = Math.min(bounding.width, Math.max(leftX, end.x));
+    if (leftX > bounding.width || rightX <= leftX) return [];
     const topY = Math.min(start.y, end.y);
     const bottomY = Math.max(start.y, end.y);
     const height = Math.max(2, bottomY - topY);
-    const data = overlay.extendData as PriceGapOverlayData;
-    const isUp = data.direction === "up";
     const isDark = activeChartThemeMode === "dark";
-    const fill = isUp
-      ? isDark
-        ? "rgba(242, 54, 69, 0.14)"
-        : "rgba(242, 54, 69, 0.10)"
-      : isDark
-        ? "rgba(0, 184, 124, 0.14)"
-        : "rgba(8, 153, 129, 0.10)";
-    const border = isUp
-      ? isDark
-        ? "rgba(255, 107, 120, 0.55)"
-        : "rgba(242, 54, 69, 0.45)"
-      : isDark
-        ? "rgba(52, 211, 153, 0.55)"
-        : "rgba(8, 153, 129, 0.45)";
-    const textColor = isUp
-      ? isDark
-        ? "#ff9aa2"
-        : "#b91c1c"
-      : isDark
-        ? "#6ee7b7"
-        : "#047857";
-    const lowStr = data.low >= 100 ? data.low.toFixed(2) : data.low.toFixed(3);
-    const highStr = data.high >= 100 ? data.high.toFixed(2) : data.high.toFixed(3);
+    const fill = isDark
+      ? "rgba(148, 163, 184, 0.16)"
+      : "rgba(148, 163, 184, 0.18)";
 
     return [
       {
@@ -523,29 +501,8 @@ const priceGapOverlay: OverlayTemplate<PriceGapOverlayData> = {
           height,
         },
         styles: {
-          style: "stroke_fill",
+          style: "fill",
           color: fill,
-          borderColor: border,
-          borderSize: 1,
-          borderStyle: "dashed",
-          borderDashedValue: [4, 4],
-        },
-        ignoreEvent: true,
-      },
-      {
-        type: "text",
-        attrs: {
-          x: Math.min(rightX - 6, leftX + 6),
-          y: topY + height / 2,
-          text: `${isUp ? "向上缺口" : "向下缺口"} ${lowStr}-${highStr}`,
-          align: "left",
-          baseline: "middle",
-        },
-        styles: {
-          color: textColor,
-          size: 10,
-          weight: "500",
-          backgroundColor: "transparent",
         },
         ignoreEvent: true,
       },
@@ -628,6 +585,7 @@ function renderPriceGapOverlays(
       name: "priceGap",
       groupId: PRICE_GAP_GROUP_ID,
       paneId: "candle_pane",
+      zLevel: -1,
       lock: true,
       points: [
         { timestamp: gap.timestamp, value: gap.high },
