@@ -52,7 +52,8 @@ import {
   type OverlayTemplate,
   type Period,
 } from "klinecharts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import IntradayChart from "./IntradayChart";
 import {
   GANN_PROJECTION_EVENT,
   readGannProjectionResult,
@@ -382,6 +383,7 @@ const marketRequestCache = new Map<
 >();
 
 const periodOptions: PeriodOption[] = [
+  { label: "分时", value: "intraday", period: { type: "minute", span: 1 } },
   { label: "1分", value: "1m", period: { type: "minute", span: 1 } },
   { label: "3分", value: "3m", period: { type: "minute", span: 3 } },
   { label: "5分", value: "5m", period: { type: "minute", span: 5 } },
@@ -1653,6 +1655,9 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
       periodEffectReadyRef.current = true;
       return;
     }
+    if (periodValue === "intraday") {
+      return;
+    }
     marketBarsRef.current = [];
     dailyTrendSegmentsRef.current = [];
     turningPointsRef.current = [];
@@ -1666,6 +1671,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     projectionRef.current = null;
     chart.setPeriod(activePeriod.period);
     chart.resetData();
+    window.requestAnimationFrame(() => chart.resize());
   }, [activePeriod, periodValue]);
 
   useEffect(() => {
@@ -2097,15 +2103,32 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                 onTouchStart={handleChartTouch}
                 onTouchMove={handleChartTouch}
               >
-                <div ref={chartHostRef} className="h-full w-full" />
-                {selectedTurningPoint && (
+                <div
+                  ref={chartHostRef}
+                  className={periodValue === "intraday" ? "hidden h-full w-full" : "h-full w-full"}
+                />
+                {periodValue === "intraday" && (
+                  <IntradayChart
+                    symbol={activeSymbol.ticker}
+                    isDark={isDark}
+                    autoRefresh={autoRefreshEnabled}
+                    onQuoteUpdate={(q) =>
+                      setLatestBarQuote({
+                        close: q.price,
+                        change: q.change,
+                        changePct: q.changePercent,
+                      })
+                    }
+                  />
+                )}
+                {periodValue !== "intraday" && selectedTurningPoint && (
                   <TurningPointActionPopup
                     point={selectedTurningPoint}
                     onClose={() => setSelectedTurningPoint(null)}
                     onTrendSelect={handleTrendSelect}
                   />
                 )}
-                {loadingCount > 0 && (
+                {periodValue !== "intraday" && loadingCount > 0 && (
                   <div
                     className={`pointer-events-none absolute inset-0 z-10 grid place-items-center backdrop-blur-[1px] ${
                       isDark ? "bg-[#0b0e14]/45" : "bg-white/45"
@@ -2629,6 +2652,22 @@ function TopToolbar({
   );
 }
 
+type SidebarQuote = {
+  symbol: string;
+  price: number;
+  previousClose: number;
+};
+
+type SidebarSortField = "default" | "price" | "changePct";
+type SidebarSortDir = "desc" | "asc";
+
+function formatSidebarPrice(price: number): string {
+  if (!Number.isFinite(price)) return "—";
+  if (price >= 1000) return price.toFixed(2);
+  if (price < 1) return price.toFixed(3);
+  return price.toFixed(3);
+}
+
 function WatchlistCard({
   symbols,
   activeTicker,
@@ -2654,36 +2693,140 @@ function WatchlistCard({
 }) {
   const [activeCategory, setActiveCategory] = useState("us");
   const [keyword, setKeyword] = useState("");
-  const visibleCategoryOptions = stockCategoryOptions.map((option) => ({
-    ...option,
-    count: symbols.filter((item) => item.category === option.value).length,
-  }));
+  const [showFilter, setShowFilter] = useState(false);
+  const [quotes, setQuotes] = useState<Record<string, SidebarQuote>>({});
+  const [monitoredSet, setMonitoredSet] = useState<Set<string>>(() => new Set());
+  const [sortField, setSortField] = useState<SidebarSortField>("default");
+  const [sortDir, setSortDir] = useState<SidebarSortDir>("desc");
+
+  const visibleCategoryOptions = useMemo(
+    () =>
+      stockCategoryOptions.map((option) => ({
+        ...option,
+        count: symbols.filter((item) => item.category === option.value).length,
+      })),
+    [symbols],
+  );
   const selectedCategory = visibleCategoryOptions.some(
     (option) => option.value === activeCategory,
   )
     ? activeCategory
     : visibleCategoryOptions[0]?.value || "us";
-  const visibleSymbols = symbols.filter(
-    (item) => item.category === selectedCategory,
+  const selectedCategoryObj =
+    visibleCategoryOptions.find((o) => o.value === selectedCategory) ??
+    visibleCategoryOptions[0];
+
+  const visibleSymbols = useMemo(
+    () => symbols.filter((item) => item.category === selectedCategory),
+    [symbols, selectedCategory],
   );
+  const visibleTickersKey = useMemo(
+    () => visibleSymbols.map((s) => s.ticker).join(","),
+    [visibleSymbols],
+  );
+
+  // Fetch monitored intraday signal symbols once for the orange bell indicator
+  useEffect(() => {
+    let cancelled = false;
+    fetch("https://n1-longbridge.johnnywwy.com/api/intraday-signals/status", {
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        const list = Array.isArray(json?.data?.config?.symbols)
+          ? (json.data.config.symbols as string[])
+          : [];
+        setMonitoredSet(new Set(list.map((s) => String(s).toUpperCase())));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Batch fetch live quotes for visible category
+  const fetchQuotes = useCallback(async (tickersCsv: string) => {
+    if (!tickersCsv) return;
+    try {
+      const res = await fetch(
+        `https://n1-longbridge.johnnywwy.com/api/watchlist/quotes?symbols=${encodeURIComponent(tickersCsv)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json?.success || !Array.isArray(json.data)) return;
+      const next: Record<string, SidebarQuote> = {};
+      for (const row of json.data as SidebarQuote[]) {
+        if (row?.symbol) next[row.symbol.toUpperCase()] = row;
+      }
+      setQuotes((prev) => ({ ...prev, ...next }));
+    } catch {
+      // ignore transient quote error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (collapsed && !mobileDrawer) return;
+    if (!visibleTickersKey) return;
+    void fetchQuotes(visibleTickersKey);
+    const timer = window.setInterval(() => {
+      void fetchQuotes(visibleTickersKey);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [collapsed, mobileDrawer, visibleTickersKey, fetchQuotes]);
+
+  const toggleSort = (field: SidebarSortField) => {
+    if (sortField !== field) {
+      setSortField(field);
+      setSortDir("desc");
+    } else if (sortDir === "desc") {
+      setSortDir("asc");
+    } else {
+      setSortField("default");
+    }
+  };
+
   const normalizedKeyword = keyword.trim().toLowerCase();
-  const searchedSymbols = normalizedKeyword
-    ? visibleSymbols.filter((item) =>
-        [
-          item.ticker,
-          item.name,
-          item.nameCn,
-          item.nameHk,
-          item.nameEn,
-          item.market,
-          item.exchange,
-        ]
-          .filter(Boolean)
-          .some((value) =>
-            String(value).toLowerCase().includes(normalizedKeyword),
-          ),
-      )
-    : visibleSymbols;
+  const searchedSymbols = useMemo(() => {
+    const filtered = normalizedKeyword
+      ? visibleSymbols.filter((item) =>
+          [
+            item.ticker,
+            item.name,
+            item.nameCn,
+            item.nameHk,
+            item.nameEn,
+            item.market,
+            item.exchange,
+          ]
+            .filter(Boolean)
+            .some((value) =>
+              String(value).toLowerCase().includes(normalizedKeyword),
+            ),
+        )
+      : visibleSymbols;
+
+    if (sortField === "default") return filtered;
+    const dir = sortDir === "desc" ? -1 : 1;
+    return [...filtered].sort((a, b) => {
+      const qa = quotes[a.ticker];
+      const qb = quotes[b.ticker];
+      const va =
+        sortField === "price"
+          ? qa?.price ?? -Infinity
+          : qa && qa.previousClose > 0
+            ? (qa.price - qa.previousClose) / qa.previousClose
+            : -Infinity;
+      const vb =
+        sortField === "price"
+          ? qb?.price ?? -Infinity
+          : qb && qb.previousClose > 0
+            ? (qb.price - qb.previousClose) / qb.previousClose
+            : -Infinity;
+      return (va - vb) * dir;
+    });
+  }, [visibleSymbols, normalizedKeyword, sortField, sortDir, quotes]);
 
   if (collapsed && !mobileDrawer) {
     return (
@@ -2719,37 +2862,74 @@ function WatchlistCard({
       className={
         mobileDrawer
           ? `flex h-full min-h-0 w-full flex-col ${isDark ? "bg-[#12161f]" : "bg-white"}`
-          : `flex h-full min-h-0 w-[236px] shrink-0 flex-col overflow-hidden rounded-lg border transition-all lg:w-[264px] ${
+          : `flex h-full min-h-0 w-[268px] shrink-0 flex-col overflow-hidden rounded-lg border transition-all lg:w-[296px] ${
               isDark
                 ? "border-[#222a3a] bg-[#12161f]"
                 : "border-slate-200 bg-white"
             }`
       }
     >
-      {/* Futu-style Watchlist Header */}
-      {!mobileDrawer && (
-        <div
-          className={`flex h-11 shrink-0 items-center justify-between border-b px-3 ${
-            isDark ? "border-[#1c2333]" : "border-slate-100"
-          }`}
+      {/* Futu-style Header: Market title dropdown + right action icons */}
+      <div
+        className={`flex h-11 shrink-0 items-center justify-between border-b px-3 ${
+          isDark ? "border-[#1c2333]" : "border-slate-100"
+        }`}
+      >
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            selectedKeys: [selectedCategory],
+            items: visibleCategoryOptions.map((o) => ({
+              key: o.value,
+              label: `${o.label}${o.count > 0 ? ` (${o.count})` : ""}`,
+            })),
+            onClick: ({ key }) => setActiveCategory(key),
+          }}
         >
-          <span
-            className={`text-sm font-semibold ${
-              isDark ? "text-[#e5eaf3]" : "text-slate-900"
+          <button
+            type="button"
+            className={`flex items-center gap-1 text-[15px] font-semibold transition ${
+              isDark ? "text-[#e5eaf3] hover:text-white" : "text-slate-900 hover:text-slate-700"
             }`}
           >
-            自选
-          </span>
-          <Space size={2}>
-            <Tooltip title="搜索添加自选股">
-              <Button
-                size="small"
-                type="text"
-                className={isDark ? "!text-[#8b98b0] hover:!text-white" : "!text-slate-600"}
-                icon={<PlusOutlined />}
-                onClick={onOpenSearch}
-              />
-            </Tooltip>
+            <span>{selectedCategoryObj?.label || "自选"}</span>
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" className="opacity-65">
+              <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </Dropdown>
+
+        <Space size={2}>
+          <Tooltip title="筛选当前列表">
+            <Button
+              size="small"
+              type="text"
+              className={
+                showFilter || keyword
+                  ? "!text-[#2f6bff]"
+                  : isDark
+                    ? "!text-[#8b98b0] hover:!text-white"
+                    : "!text-slate-600"
+              }
+              icon={
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
+                </svg>
+              }
+              onClick={() => setShowFilter((v) => !v)}
+            />
+          </Tooltip>
+          <Tooltip title="搜索添加自选股">
+            <Button
+              size="small"
+              type="text"
+              className={isDark ? "!text-[#8b98b0] hover:!text-white" : "!text-slate-600"}
+              icon={<PlusOutlined />}
+              onClick={onOpenSearch}
+            />
+          </Tooltip>
+          {!mobileDrawer && (
             <Tooltip title="折叠自选股">
               <Button
                 size="small"
@@ -2759,14 +2939,14 @@ function WatchlistCard({
                 onClick={() => onCollapsedChange(true)}
               />
             </Tooltip>
-          </Space>
-        </div>
-      )}
+          )}
+        </Space>
+      </div>
 
-      {/* Category tabs */}
+      {/* Futu-style Group Pill Strip */}
       <div
-        className={`flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
-          isDark ? "border-[#1c2333]" : "border-slate-100"
+        className={`flex shrink-0 items-center gap-1.5 overflow-x-auto px-2.5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+          isDark ? "border-b border-[#1c2333]" : "border-b border-slate-100"
         }`}
       >
         {visibleCategoryOptions.map((option) => {
@@ -2776,12 +2956,14 @@ function WatchlistCard({
               key={option.value}
               type="button"
               onClick={() => setActiveCategory(option.value)}
-              className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium transition ${
+              className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-medium transition ${
                 active
-                  ? "bg-[#2f6bff]/20 text-[#2f6bff]"
+                  ? isDark
+                    ? "border-[#3b4760] bg-[#202838] text-[#e5eaf3]"
+                    : "border-[#2f6bff]/40 bg-blue-50 text-[#2f6bff]"
                   : isDark
-                    ? "text-[#7c889e] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    ? "border-[#222a3a] bg-transparent text-[#7c889e] hover:border-[#334155] hover:text-[#cbd5e1]"
+                    : "border-slate-200 bg-transparent text-slate-600 hover:bg-slate-50"
               }`}
             >
               {option.label}
@@ -2791,93 +2973,138 @@ function WatchlistCard({
         })}
       </div>
 
-      {/* Filter input */}
-      <div
-        className={`flex shrink-0 items-center gap-1.5 border-b px-2 py-2 ${
-          isDark ? "border-[#1c2333]" : "border-slate-100"
-        }`}
-      >
-        <Input.Search
-          allowClear
-          size="small"
-          placeholder="筛选代码 / 名称"
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-        />
-        {mobileDrawer && (
-          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={onOpenSearch}>
-            添加
-          </Button>
-        )}
-      </div>
+      {/* Collapsible Filter input */}
+      {(showFilter || keyword) && (
+        <div
+          className={`flex shrink-0 items-center gap-1.5 border-b px-2.5 py-1.5 ${
+            isDark ? "border-[#1c2333]" : "border-slate-100"
+          }`}
+        >
+          <Input.Search
+            allowClear
+            size="small"
+            placeholder="筛选代码 / 名称"
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+          />
+        </div>
+      )}
 
-      {/* Column headers */}
+      {/* Futu 3-Column Header: 名称代码 | 最新价 | 涨跌幅 */}
       <div
-        className={`flex shrink-0 items-center justify-between border-b px-3 py-1 text-[10px] ${
+        className={`grid shrink-0 grid-cols-[minmax(0,1fr)_66px_58px] items-center gap-1 border-b px-3 py-1.5 text-[11px] ${
           isDark
-            ? "border-[#1c2333] text-[#64748b]"
+            ? "border-[#1c2333] text-[#7c889e]"
             : "border-slate-100 text-slate-400"
         }`}
       >
-        <span>代码 / 名称</span>
-        <span>市场</span>
+        <span>名称代码</span>
+        <button
+          type="button"
+          onClick={() => toggleSort("price")}
+          className={`text-right transition ${
+            isDark ? "hover:text-[#e5eaf3]" : "hover:text-slate-700"
+          }`}
+        >
+          最新价{sortField === "price" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleSort("changePct")}
+          className={`text-right transition ${
+            isDark ? "hover:text-[#e5eaf3]" : "hover:text-slate-700"
+          }`}
+        >
+          涨跌幅{sortField === "changePct" ? (sortDir === "desc" ? "↓" : "↑") : ""}
+        </button>
       </div>
 
-      {/* Stock rows */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {/* Futu Stock Rows */}
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto px-1.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {loading && (
-          <div className="px-3 py-2 text-xs text-[#64748b]">加载中...</div>
+          <div className="px-2 py-2 text-xs text-[#64748b]">加载中...</div>
         )}
         {error && !loading && (
-          <div className="px-3 py-2 text-xs text-amber-500">{error}</div>
+          <div className="px-2 py-2 text-xs text-amber-500">{error}</div>
         )}
         {searchedSymbols.map((item) => {
           const active = item.ticker === activeTicker;
           const shortCode = item.ticker.replace(/\.(US|SH|SZ|HK)$/i, "");
+          const q = quotes[item.ticker];
+          const hasQuote = Boolean(q && Number.isFinite(q.price) && q.price > 0);
+          const changePct =
+            hasQuote && q.previousClose > 0
+              ? ((q.price - q.previousClose) / q.previousClose) * 100
+              : null;
+          const isUp = (changePct ?? 0) >= 0;
+          const priceColorClass = !hasQuote
+            ? isDark
+              ? "text-[#64748b]"
+              : "text-slate-400"
+            : isUp
+              ? "text-[#f23645]"
+              : isDark
+                ? "text-[#00b87c]"
+                : "text-[#089981]";
+          const hasBell = monitoredSet.has(item.ticker.toUpperCase());
+
           return (
             <button
               key={item.ticker}
               type="button"
               onClick={() => onSelect(item)}
-              className={`flex items-center justify-between gap-2 border-b px-3 py-2 text-left transition-colors ${
+              className={`grid grid-cols-[minmax(0,1fr)_66px_58px] items-center gap-1 rounded-md border px-2 py-2 text-left transition-colors ${
                 isDark
                   ? active
-                    ? "border-[#19202e] border-l-2 border-l-[#2f6bff] bg-[#1b2436]"
-                    : "border-[#19202e] border-l-2 border-l-transparent hover:bg-[#161c28]"
+                    ? "border-[#94a3b8]/70 bg-[#1a2232]"
+                    : "border-transparent hover:bg-[#171e2c]"
                   : active
-                    ? "border-slate-100 border-l-2 border-l-[#2f6bff] bg-blue-50/70"
-                    : "border-slate-100 border-l-2 border-l-transparent hover:bg-slate-50"
+                    ? "border-[#2f6bff]/70 bg-blue-50/70"
+                    : "border-transparent hover:bg-slate-50"
               }`}
             >
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0">
                 <div
-                  className={`truncate text-[13px] font-semibold ${
-                    active
-                      ? "text-[#2f6bff]"
-                      : isDark
-                        ? "text-[#e5eaf3]"
-                        : "text-slate-900"
-                  }`}
-                >
-                  {shortCode}
-                </div>
-                <div
-                  className={`mt-0.5 truncate text-[11px] ${
-                    isDark ? "text-[#7c889e]" : "text-slate-500"
+                  className={`truncate text-[13px] font-medium leading-[18px] ${
+                    isDark ? "text-[#e5eaf3]" : "text-slate-900"
                   }`}
                 >
                   {item.name}
                 </div>
+                <div
+                  className={`mt-0.5 flex items-center gap-1 text-[11px] leading-[14px] ${
+                    isDark ? "text-[#7c889e]" : "text-slate-500"
+                  }`}
+                >
+                  <span className="truncate">{shortCode}</span>
+                  {hasBell && (
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 24 24"
+                      fill="#ff7a1a"
+                      className="shrink-0"
+                      aria-label="已开启日内提醒"
+                    >
+                      <path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22zm6.36-5.29L17 15.35V10a5 5 0 0 0-4-4.9V4a1 1 0 1 0-2 0v1.1A5 5 0 0 0 7 10v5.35l-1.36 1.36A1 1 0 0 0 6.34 18.4h11.32a1 1 0 0 0 .7-1.69z" />
+                    </svg>
+                  )}
+                </div>
               </div>
-              <span
-                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                  isDark
-                    ? "bg-[#1d2535] text-[#8b98b0]"
-                    : "bg-slate-100 text-slate-600"
-                }`}
+
+              <div
+                className={`text-right font-mono text-[13px] font-medium tabular-nums ${priceColorClass}`}
               >
-                {item.market || "US"}
-              </span>
+                {hasQuote ? formatSidebarPrice(q.price) : "—"}
+              </div>
+
+              <div
+                className={`text-right font-mono text-[13px] font-medium tabular-nums ${priceColorClass}`}
+              >
+                {changePct !== null
+                  ? `${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%`
+                  : "—"}
+              </div>
             </button>
           );
         })}
