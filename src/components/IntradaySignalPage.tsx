@@ -377,7 +377,7 @@ export default function IntradaySignalPage() {
       <Space direction="vertical" size="middle" className="w-full">
         <Card
           size="small"
-          title="1. 本机推送订阅"
+          title="本机推送订阅"
           extra={
             <Tag color={status?.webPush?.subscriptionCount ? 'green' : 'default'}>
               已绑定 {status?.webPush?.subscriptionCount ?? 0} 台设备
@@ -417,7 +417,7 @@ export default function IntradaySignalPage() {
 
         <Card
           size="small"
-          title="2. 日内监控设置"
+          title="日内监控设置"
           extra={
             <Space>
               <span className="text-xs text-muted">总开关</span>
@@ -556,7 +556,7 @@ export default function IntradaySignalPage() {
 
         <Card
           size="small"
-          title={`3. 实时订阅状态（${status?.subscriptions?.length ?? 0} 个通道运行中）`}
+          title={`实时订阅状态（${status?.subscriptions?.length ?? 0} 个通道运行中）`}
         >
           {status?.subscriptions?.length ? (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -601,7 +601,7 @@ export default function IntradaySignalPage() {
             return alertDay === todayKey
           })
           return (
-            <Card size="small" title={`4. 今日日内提醒记录（${todayAlerts.length} 条）`}>
+            <Card size="small" title={`今日日内提醒记录（${todayAlerts.length} 条）`}>
               {todayAlerts.length ? (
                 <div className="space-y-2">
                   {todayAlerts.map(alert => {
