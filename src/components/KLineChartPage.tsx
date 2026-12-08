@@ -1118,8 +1118,8 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   const [zoomEnabled, setZoomEnabled] = useState(true);
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [showTools, setShowTools] = useState(true);
-  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(false);
-  const autoRefreshEnabledRef = useRef(false);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
+  const autoRefreshEnabledRef = useRef(true);
   useEffect(() => {
     autoRefreshEnabledRef.current = autoRefreshEnabled;
   }, [autoRefreshEnabled]);
