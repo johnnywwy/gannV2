@@ -1581,6 +1581,17 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   };
 
   useEffect(() => {
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
     activeChartThemeMode = chartThemeMode;
     try {
       window.localStorage.setItem(CHART_THEME_STORAGE_KEY, chartThemeMode);
