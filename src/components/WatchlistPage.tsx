@@ -8,10 +8,14 @@ import { saveKLineActiveSymbol } from '../utils/kLineStore'
 const API_BASE = 'https://n1-longbridge.johnnywwy.com/api'
 const STOCKS_API_URL = `${API_BASE}/stocks`
 const WATCHLIST_SYMBOLS_API_URL = `${API_BASE}/watchlist/symbols`
+const WATCHLIST_QUOTES_API_URL = `${API_BASE}/watchlist/quotes`
+const WATCHLIST_SPARKLINES_API_URL = `${API_BASE}/watchlist/sparklines`
 const SEARCH_API_URL = `${API_BASE}/securities/search`
 const WATCH_CACHE_KEY = 'gann_v2_watch_symbols_cache_v1'
 
 type CategoryKey = 'us' | 'hk' | 'cn'
+type SortField = 'default' | 'price' | 'changePct'
+type SortDir = 'desc' | 'asc'
 
 interface WatchItem {
   ticker: string
@@ -19,6 +23,12 @@ interface WatchItem {
   market: string
   category: CategoryKey
   groupId: number | null
+}
+
+interface QuoteItem {
+  symbol: string
+  price: number
+  previousClose: number
 }
 
 interface SearchStock {
@@ -118,13 +128,95 @@ function readCachedItems(): WatchItem[] {
   }
 }
 
+function formatQuotePrice(price: number) {
+  if (!Number.isFinite(price)) return '—'
+  return price >= 1000 ? price.toFixed(2) : price.toFixed(3)
+}
+
+function MiniSparkline({
+  points,
+  previousClose,
+  isUp,
+  idKey,
+}: {
+  points: number[]
+  previousClose?: number
+  isUp: boolean
+  idKey: string
+}) {
+  const width = 62
+  const height = 26
+  const strokeColor = isUp ? '#f23645' : '#00b87c'
+
+  if (!points || points.length < 2) {
+    return (
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0 opacity-30">
+        <line x1="2" y1={height / 2} x2={width - 2} y2={height / 2} stroke="currentColor" strokeDasharray="2 2" strokeWidth="1" />
+      </svg>
+    )
+  }
+
+  const allValues = Number.isFinite(previousClose) ? [...points, previousClose as number] : points
+  const minVal = Math.min(...allValues)
+  const maxVal = Math.max(...allValues)
+  const range = maxVal - minVal || 1
+  const padY = 3
+
+  const toY = (v: number) => padY + ((maxVal - v) / range) * (height - padY * 2)
+  const coords = points.map((v, idx) => {
+    const x = (idx / (points.length - 1)) * (width - 2) + 1
+    const y = toY(v)
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  })
+  const linePoints = coords.join(' ')
+  const areaPoints = `1,${height} ${linePoints} ${width - 1},${height}`
+  const prevY = Number.isFinite(previousClose) ? toY(previousClose as number) : null
+  const gradId = `sp-${idKey.replace(/[^a-zA-Z0-9]/g, '')}`
+
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0 overflow-visible">
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={strokeColor} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {prevY !== null && (
+        <line
+          x1="1"
+          y1={prevY}
+          x2={width - 1}
+          y2={prevY}
+          stroke="#64748b"
+          strokeOpacity="0.45"
+          strokeDasharray="2 2"
+          strokeWidth="0.8"
+        />
+      )}
+      <polygon points={areaPoints} fill={`url(#${gradId})`} />
+      <polyline
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={linePoints}
+      />
+    </svg>
+  )
+}
+
 export default function WatchlistPage() {
   const navigate = useNavigate()
   const [messageApi, contextHolder] = message.useMessage()
 
   const [items, setItems] = useState<WatchItem[]>(() => readCachedItems())
   const [groupIds, setGroupIds] = useState<Partial<Record<CategoryKey, number>>>({})
+  const [quotes, setQuotes] = useState<Record<string, QuoteItem>>({})
+  const [sparklines, setSparklines] = useState<Record<string, number[]>>({})
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('us')
+  const [sortField, setSortField] = useState<SortField>('default')
+  const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [loading, setLoading] = useState(false)
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -138,6 +230,41 @@ export default function WatchlistPage() {
     const sync = () => setIsDark(document.documentElement.classList.contains('dark'))
     window.addEventListener('gann:kline-theme-change', sync)
     return () => window.removeEventListener('gann:kline-theme-change', sync)
+  }, [])
+
+  const fetchQuotesFor = useCallback(async (tickers: string[]) => {
+    if (!tickers.length) return
+    try {
+      const res = await fetch(
+        `${WATCHLIST_QUOTES_API_URL}?symbols=${encodeURIComponent(tickers.join(','))}`,
+        { cache: 'no-store' }
+      )
+      const json = await res.json()
+      if (!res.ok || !json?.success || !Array.isArray(json.data)) return
+      const next: Record<string, QuoteItem> = {}
+      for (const row of json.data as QuoteItem[]) {
+        if (row?.symbol) next[row.symbol.toUpperCase()] = row
+      }
+      setQuotes(prev => ({ ...prev, ...next }))
+    } catch {
+      // ignore transient quote errors
+    }
+  }, [])
+
+  const fetchSparklinesFor = useCallback(async (tickers: string[]) => {
+    const batch = tickers.slice(0, 30)
+    if (!batch.length) return
+    try {
+      const res = await fetch(
+        `${WATCHLIST_SPARKLINES_API_URL}?symbols=${encodeURIComponent(batch.join(','))}`,
+        { cache: 'no-store' }
+      )
+      const json = await res.json()
+      if (!res.ok || !json?.success || !json.data) return
+      setSparklines(prev => ({ ...prev, ...(json.data as Record<string, number[]>) }))
+    } catch {
+      // ignore transient sparkline errors
+    }
   }, [])
 
   const loadStocks = useCallback(async (silent = false) => {
@@ -163,20 +290,39 @@ export default function WatchlistPage() {
     }
   }, [messageApi])
 
+  const categoryTickers = useMemo(
+    () => items.filter(i => i.category === activeCategory).map(i => i.ticker),
+    [items, activeCategory]
+  )
+
   useEffect(() => {
     void loadStocks(items.length > 0)
   }, [loadStocks])
+
+  useEffect(() => {
+    if (!categoryTickers.length) return
+    void fetchQuotesFor(categoryTickers)
+    void fetchSparklinesFor(categoryTickers)
+    const timer = window.setInterval(() => {
+      void fetchQuotesFor(categoryTickers)
+    }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [categoryTickers, fetchQuotesFor, fetchSparklinesFor])
 
   useEffect(() => {
     const onPullRefresh = (event: Event) => {
       const detail = (event as CustomEvent<{ handled: boolean; promises: Promise<unknown>[] }>).detail
       if (!detail) return
       detail.handled = true
-      detail.promises.push(loadStocks(true))
+      detail.promises.push(
+        loadStocks(true),
+        fetchQuotesFor(categoryTickers),
+        fetchSparklinesFor(categoryTickers)
+      )
     }
     window.addEventListener('gann:pull-refresh', onPullRefresh)
     return () => window.removeEventListener('gann:pull-refresh', onPullRefresh)
-  }, [loadStocks])
+  }, [loadStocks, fetchQuotesFor, fetchSparklinesFor, categoryTickers])
 
   useEffect(() => {
     if (!adding || !query.trim()) {
@@ -222,10 +368,39 @@ export default function WatchlistPage() {
     [items]
   )
 
-  const visibleItems = useMemo(
-    () => items.filter(i => i.category === activeCategory),
-    [items, activeCategory]
-  )
+  const visibleItems = useMemo(() => {
+    const base = items.filter(i => i.category === activeCategory)
+    if (sortField === 'default') return base
+    const dir = sortDir === 'desc' ? -1 : 1
+    return [...base].sort((a, b) => {
+      const qa = quotes[a.ticker]
+      const qb = quotes[b.ticker]
+      const va =
+        sortField === 'price'
+          ? qa?.price ?? -Infinity
+          : qa && qa.previousClose > 0
+            ? (qa.price - qa.previousClose) / qa.previousClose
+            : -Infinity
+      const vb =
+        sortField === 'price'
+          ? qb?.price ?? -Infinity
+          : qb && qb.previousClose > 0
+            ? (qb.price - qb.previousClose) / qb.previousClose
+            : -Infinity
+      return (va - vb) * dir
+    })
+  }, [items, activeCategory, quotes, sortField, sortDir])
+
+  const toggleSort = (field: 'price' | 'changePct') => {
+    if (sortField !== field) {
+      setSortField(field)
+      setSortDir('desc')
+    } else if (sortDir === 'desc') {
+      setSortDir('asc')
+    } else {
+      setSortField('default')
+    }
+  }
 
   const handleAdd = async (stock: SearchStock) => {
     const symbol = stock.symbol.toUpperCase()
@@ -305,7 +480,7 @@ export default function WatchlistPage() {
       </header>
 
       {/* Futu Style Category Tabs */}
-      <div className="mb-2 flex items-center gap-6 border-b border-separator">
+      <div className="mb-1 flex items-center gap-6 border-b border-separator">
         {CATEGORY_TABS.map(tab => {
           const active = activeCategory === tab.key
           return (
@@ -330,7 +505,7 @@ export default function WatchlistPage() {
 
       {/* Search & Add Box */}
       {adding && (
-        <section className="mb-3 rounded-xl border border-separator bg-surface p-3">
+        <section className="my-2.5 rounded-xl border border-separator bg-surface p-3">
           <Input
             autoFocus
             allowClear
@@ -380,58 +555,122 @@ export default function WatchlistPage() {
         </section>
       )}
 
-      {/* Column Header */}
-      <div className="flex items-center justify-between border-b border-separator/70 py-1.5 text-[11px] text-muted">
+      {/* Futu 4-Column Header */}
+      <div className="grid grid-cols-[minmax(0,1fr)_64px_80px_76px] items-center gap-2 border-b border-separator/70 py-2 text-[11px] text-muted">
         <span>名称 / 代码</span>
-        <span>{editing ? '操作' : '市场'}</span>
+        <span className="text-center">分时</span>
+        <button
+          type="button"
+          onClick={() => toggleSort('price')}
+          className="text-right hover:text-foreground"
+        >
+          价格{sortField === 'price' ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleSort('changePct')}
+          className="text-right hover:text-foreground"
+        >
+          {editing ? '操作' : `涨跌幅${sortField === 'changePct' ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}`}
+        </button>
       </div>
 
-      {/* Watchlist Rows */}
+      {/* Futu Watchlist Rows */}
       {loading && items.length === 0 ? (
         <div className="flex justify-center py-14">
           <Spin />
         </div>
       ) : visibleItems.length ? (
         <div>
-          {visibleItems.map(item => (
-            <div
-              key={item.ticker}
-              className="flex min-h-[58px] items-center justify-between gap-3 border-b border-separator/50 py-2"
-            >
-              <button
-                type="button"
-                className="min-w-0 flex-1 text-left"
-                onClick={() => {
-                  saveKLineActiveSymbol({ ticker: item.ticker })
-                  navigate('/kline')
-                }}
-              >
-                <div className="truncate text-[15px] font-medium text-foreground">{item.name}</div>
-                <div className="mt-0.5 text-xs text-muted">{formatShortCode(item.ticker)}</div>
-              </button>
+          {visibleItems.map(item => {
+            const q = quotes[item.ticker]
+            const hasQuote = Boolean(q && Number.isFinite(q.price) && q.price > 0)
+            const changePct =
+              hasQuote && q.previousClose > 0
+                ? ((q.price - q.previousClose) / q.previousClose) * 100
+                : null
+            const isUp = (changePct ?? 0) >= 0
+            const colorClass = !hasQuote
+              ? 'text-muted'
+              : isUp
+                ? 'text-[#f23645]'
+                : 'text-[#00b87c]'
+            const pillClass = !hasQuote
+              ? isDark
+                ? 'bg-[#1b2230] text-[#7c889e]'
+                : 'bg-slate-100 text-slate-500'
+              : isUp
+                ? 'bg-[#f23645] text-white'
+                : 'bg-[#00b87c] text-white'
 
-              {editing ? (
-                <Button
-                  danger
-                  size="small"
-                  type="text"
-                  icon={<DeleteOutlined />}
-                  loading={busyTicker === item.ticker}
-                  onClick={() => void handleRemove(item)}
+            return (
+              <div
+                key={item.ticker}
+                className="grid min-h-[60px] grid-cols-[minmax(0,1fr)_64px_80px_76px] items-center gap-2 border-b border-separator/50 py-2"
+              >
+                <button
+                  type="button"
+                  className="min-w-0 text-left"
+                  onClick={() => {
+                    saveKLineActiveSymbol({ ticker: item.ticker })
+                    navigate('/kline')
+                  }}
                 >
-                  删除
-                </Button>
-              ) : (
-                <span
-                  className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${
-                    isDark ? 'bg-[#1b2230] text-[#8b98b0]' : 'bg-slate-100 text-slate-600'
-                  }`}
+                  <div className="truncate text-[14px] font-medium leading-5 text-foreground">
+                    {item.name}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    {formatShortCode(item.ticker)}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  className="flex items-center justify-center"
+                  onClick={() => {
+                    saveKLineActiveSymbol({ ticker: item.ticker })
+                    navigate('/kline')
+                  }}
                 >
-                  {item.market}
-                </span>
-              )}
-            </div>
-          ))}
+                  <MiniSparkline
+                    points={sparklines[item.ticker] || []}
+                    previousClose={q?.previousClose}
+                    isUp={isUp}
+                    idKey={item.ticker}
+                  />
+                </button>
+
+                <div className={`text-right font-mono text-[15px] font-semibold tabular-nums ${colorClass}`}>
+                  {hasQuote ? formatQuotePrice(q.price) : '—'}
+                </div>
+
+                {editing ? (
+                  <div className="flex justify-end">
+                    <Button
+                      danger
+                      size="small"
+                      type="text"
+                      icon={<DeleteOutlined />}
+                      loading={busyTicker === item.ticker}
+                      onClick={() => void handleRemove(item)}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex justify-end">
+                    <span
+                      className={`inline-flex min-w-[70px] items-center justify-center rounded px-1.5 py-1 font-mono text-[13px] font-semibold tabular-nums ${pillClass}`}
+                    >
+                      {changePct !== null
+                        ? `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`
+                        : '—'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
       ) : (
         <div className="py-14 text-center text-sm text-muted">
