@@ -370,7 +370,7 @@ export default function IntradaySignalPage() {
       <div className="mb-4">
         <h1 className="text-xl font-semibold text-foreground">日内信号提醒</h1>
         <p className="text-xs text-muted">
-          收线确认触发 · LMACD 底部买入/顶部卖出开仓 · NTP 卖1/卖2、买1/买2 出场参考
+          收线确认触发 · LMACD 底部买入开仓 · NTP 卖1/卖2、LMACD 顶部卖出出场
         </p>
       </div>
 
@@ -533,7 +533,7 @@ export default function IntradaySignalPage() {
               <div className="flex items-center gap-2">
                 <Switch checked={ntpOnlyAfterLmacd} onChange={setNtpOnlyAfterLmacd} />
                 <span className="text-xs text-foreground">
-                  先 LMACD 开仓，再提醒 NTP 止盈（防刷屏）
+                  先 LMACD 底部买入，再提醒 NTP / LMACD 卖出（防刷屏）
                 </span>
               </div>
             </div>
