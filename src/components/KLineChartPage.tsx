@@ -15,11 +15,13 @@ import {
   RiseOutlined,
   SettingOutlined,
   StockOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
 import {
   Button,
-  Card,
+  ConfigProvider,
   Divider,
+  Drawer,
   Dropdown,
   Empty,
   Input,
@@ -27,7 +29,6 @@ import {
   Modal,
   Popover,
   Select,
-  Segmented,
   Slider,
   Space,
   Spin,
@@ -35,6 +36,7 @@ import {
   Tag,
   Tooltip,
   message,
+  theme,
 } from "antd";
 import {
   dispose,
@@ -841,6 +843,12 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   const [showTools, setShowTools] = useState(true);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(false);
   const [watchlistCollapsed, setWatchlistCollapsed] = useState(false);
+  const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
+  const [latestBarQuote, setLatestBarQuote] = useState<{
+    close: number;
+    change: number;
+    changePct: number;
+  } | null>(null);
   const [showTurningPoints, setShowTurningPoints] = useState(true);
   const [showDailyTrendSegments, setShowDailyTrendSegments] = useState(true);
   const [turningThreshold, setTurningThreshold] = useState(
@@ -1031,32 +1039,50 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
       styles: {
         grid: {
           horizontal: {
-            color: "#e6edf5",
+            color: "#1a2232",
             size: 1,
             style: "solid",
             dashedValue: [],
           },
           vertical: {
-            color: "#edf2f7",
+            color: "#161d2b",
             size: 1,
             style: "solid",
             dashedValue: [],
           },
         },
+        separator: {
+          size: 1,
+          color: "#1f2838",
+          fill: true,
+          activeBackgroundColor: "rgba(47, 107, 255, 0.18)",
+        },
+        xAxis: {
+          axisLine: { color: "#1f2838", size: 1 },
+          tickLine: { color: "#1f2838", size: 1 },
+          tickText: { color: "#7f8da6", size: 11 },
+        },
+        yAxis: {
+          axisLine: { color: "#1f2838", size: 1 },
+          tickLine: { color: "#1f2838", size: 1 },
+          tickText: { color: "#7f8da6", size: 11 },
+        },
         candle: {
           ...(version === 2 ? { tooltip: { showRule: 'none' as const } } : {}),
           bar: {
             upColor: "#f23645",
-            downColor: "#089981",
-            noChangeColor: "#6b7280",
+            downColor: "#00b87c",
+            noChangeColor: "#64748b",
             upBorderColor: "#f23645",
-            downBorderColor: "#089981",
-            noChangeBorderColor: "#6b7280",
+            downBorderColor: "#00b87c",
+            noChangeBorderColor: "#64748b",
             upWickColor: "#f23645",
-            downWickColor: "#089981",
-            noChangeWickColor: "#6b7280",
+            downWickColor: "#00b87c",
+            noChangeWickColor: "#64748b",
           },
           priceMark: {
+            high: { color: "#9aa8c0", textSize: 11 },
+            low: { color: "#9aa8c0", textSize: 11 },
             last: {
               line: {
                 show: true,
@@ -1064,7 +1090,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                 dashedValue: [4, 4],
                 size: 1,
               },
-              text: { show: true, size: 12, color: "#ffffff", borderRadius: 2 },
+              text: { show: true, size: 11, color: "#ffffff", borderRadius: 2 },
             },
           },
         },
@@ -1072,26 +1098,28 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
           indicator: {
             tooltip: {
               showRule: 'follow_cross' as const,
-              title: { showName: true, showParams: false },
+              title: { showName: true, showParams: false, color: "#94a3b8", size: 11 },
             },
           },
         } : {}),
         crosshair: {
           horizontal: {
             line: {
-              color: "#64748b",
+              color: "#475569",
               size: 1,
               style: "dashed",
               dashedValue: [4, 4],
             },
+            text: { color: "#f8fafc", backgroundColor: "#2f6bff", size: 11 },
           },
           vertical: {
             line: {
-              color: "#64748b",
+              color: "#475569",
               size: 1,
               style: "dashed",
               dashedValue: [4, 4],
             },
+            text: { color: "#f8fafc", backgroundColor: "#2f6bff", size: 11 },
           },
         },
       },
@@ -1127,6 +1155,16 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               bars,
               type,
             );
+            const lastBar = marketBarsRef.current.at(-1);
+            const prevBar = marketBarsRef.current.at(-2);
+            if (lastBar) {
+              const refClose = prevBar?.close ?? lastBar.open;
+              const change = lastBar.close - refClose;
+              const changePct = refClose > 0 ? (change / refClose) * 100 : 0;
+              setLatestBarQuote({ close: lastBar.close, change, changePct });
+            } else {
+              setLatestBarQuote(null);
+            }
             if (period.type === "day") {
               dailyTrendSegmentsRef.current = buildDailyTrendSegments(
                 marketBarsRef.current,
@@ -1537,99 +1575,199 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     </main>;
   }
 
+  const togglePaneIndicator = (name: string) => {
+    setSelectedPaneIndicators((prev) =>
+      prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name],
+    );
+  };
+
   return (
-    <main className="h-screen overflow-hidden bg-[#f5f5f5] pb-24">
-      {contextHolder}
-      <section className="flex h-full min-h-0 gap-3 bg-[#f7f9fc] p-3">
-        <WatchlistCard
-          symbols={watchSymbols}
-          activeTicker={activeSymbol.ticker}
-          loading={watchlistLoading}
-          error={watchlistError}
-          collapsed={watchlistCollapsed}
-          onCollapsedChange={setWatchlistCollapsed}
-          onOpenSearch={handleOpenSecuritySearch}
-          onSelect={setActiveSymbol}
-        />
-
-        <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white">
-          <TopToolbar
-            symbol={activeSymbol}
-            periodValue={periodValue}
-            mainIndicator={mainIndicator}
-            selectedPaneIndicators={selectedPaneIndicators}
-            zoomEnabled={zoomEnabled}
-            scrollEnabled={scrollEnabled}
-            autoRefreshEnabled={autoRefreshEnabled}
-            showTools={showTools}
-            showTurningPoints={showTurningPoints}
-            showDailyTrendSegments={showDailyTrendSegments}
-            turningThreshold={turningThreshold}
-            showMainProjection={showMainProjection}
-            showCrossProjection={showCrossProjection}
-            onPeriodChange={setPeriodValue}
-            onMainIndicatorChange={setMainIndicator}
-            onPaneIndicatorsChange={setSelectedPaneIndicators}
-            onZoomEnabledChange={setZoomEnabled}
-            onScrollEnabledChange={setScrollEnabled}
-            onAutoRefreshEnabledChange={setAutoRefreshEnabled}
-            onShowToolsChange={setShowTools}
-            onShowTurningPointsChange={setShowTurningPoints}
-            onShowDailyTrendSegmentsChange={setShowDailyTrendSegments}
-            onTurningThresholdChange={setTurningThreshold}
-            onShowMainProjectionChange={setShowMainProjection}
-            onShowCrossProjectionChange={setShowCrossProjection}
-            adjustType={adjustType}
-            onAdjustTypeChange={setAdjustType}
-            watchlistUpdating={watchlistUpdating}
-            canRemoveSymbol={!activeSymbol.isSignalGroup}
-            onRemoveSymbol={() => handleRemoveWatchSymbol(activeSymbol)}
-          />
-
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <LeftToolbar
-              visible={showTools}
-              activeTool={drawingTool}
-              onToolSelect={createOverlay}
-              onClear={clearOverlays}
+    <ConfigProvider
+      theme={{
+        algorithm: theme.darkAlgorithm,
+        token: {
+          colorBgContainer: "#12161f",
+          colorBgElevated: "#1b2230",
+          colorBorder: "#222a3a",
+          colorPrimary: "#2f6bff",
+          colorText: "#e5eaf3",
+          colorTextSecondary: "#7c889e",
+        },
+      }}
+    >
+      <main className="h-screen overflow-hidden bg-[#0b0e14] pb-[76px] text-[#e5eaf3] md:pb-[82px]">
+        {contextHolder}
+        <section className="flex h-full min-h-0 gap-0 bg-[#0b0e14] md:gap-2 md:p-2">
+          {/* Desktop & iPad: docked Futu-style left watchlist */}
+          <div className="hidden h-full min-h-0 md:flex">
+            <WatchlistCard
+              symbols={watchSymbols}
+              activeTicker={activeSymbol.ticker}
+              loading={watchlistLoading}
+              error={watchlistError}
+              collapsed={watchlistCollapsed}
+              onCollapsedChange={setWatchlistCollapsed}
+              onOpenSearch={handleOpenSecuritySearch}
+              onSelect={setActiveSymbol}
             />
-            <div
-              className="relative min-w-0 flex-1 bg-white"
-              onClick={handleChartClick}
-              onTouchStart={handleChartTouch}
-              onTouchMove={handleChartTouch}
-            >
-              <div ref={chartHostRef} className="h-full w-full" />
-              {selectedTurningPoint && (
-                <TurningPointActionPopup
-                  point={selectedTurningPoint}
-                  onClose={() => setSelectedTurningPoint(null)}
-                  onTrendSelect={handleTrendSelect}
-                />
-              )}
-              {loadingCount > 0 && (
-                <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-white/38 backdrop-blur-[1px]">
-                  <div className="rounded-lg border border-slate-200 bg-white/95 px-4 py-3 shadow-lg">
-                    <Spin tip={loadingText} />
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
+
+          {/* Mobile: slide-over watchlist drawer */}
+          <Drawer
+            title="自选股"
+            placement="left"
+            open={mobileWatchlistOpen}
+            onClose={() => setMobileWatchlistOpen(false)}
+            width="86%"
+            styles={{
+              body: { padding: 8, background: "#12161f" },
+              header: { background: "#12161f", borderBottom: "1px solid #222a3a" },
+            }}
+          >
+            <WatchlistCard
+              symbols={watchSymbols}
+              activeTicker={activeSymbol.ticker}
+              loading={watchlistLoading}
+              error={watchlistError}
+              collapsed={false}
+              mobileDrawer
+              onCollapsedChange={setWatchlistCollapsed}
+              onOpenSearch={() => {
+                setMobileWatchlistOpen(false);
+                handleOpenSecuritySearch();
+              }}
+              onSelect={(sym) => {
+                setActiveSymbol(sym);
+                setMobileWatchlistOpen(false);
+              }}
+            />
+          </Drawer>
+
+          <section className="flex min-w-0 flex-1 flex-col overflow-hidden border-[#222a3a] bg-[#0e121a] md:rounded-lg md:border">
+            <TopToolbar
+              symbol={activeSymbol}
+              latestQuote={latestBarQuote}
+              periodValue={periodValue}
+              mainIndicator={mainIndicator}
+              selectedPaneIndicators={selectedPaneIndicators}
+              zoomEnabled={zoomEnabled}
+              scrollEnabled={scrollEnabled}
+              autoRefreshEnabled={autoRefreshEnabled}
+              showTools={showTools}
+              showTurningPoints={showTurningPoints}
+              showDailyTrendSegments={showDailyTrendSegments}
+              turningThreshold={turningThreshold}
+              showMainProjection={showMainProjection}
+              showCrossProjection={showCrossProjection}
+              onPeriodChange={setPeriodValue}
+              onMainIndicatorChange={setMainIndicator}
+              onPaneIndicatorsChange={setSelectedPaneIndicators}
+              onZoomEnabledChange={setZoomEnabled}
+              onScrollEnabledChange={setScrollEnabled}
+              onAutoRefreshEnabledChange={setAutoRefreshEnabled}
+              onShowToolsChange={setShowTools}
+              onShowTurningPointsChange={setShowTurningPoints}
+              onShowDailyTrendSegmentsChange={setShowDailyTrendSegments}
+              onTurningThresholdChange={setTurningThreshold}
+              onShowMainProjectionChange={setShowMainProjection}
+              onShowCrossProjectionChange={setShowCrossProjection}
+              adjustType={adjustType}
+              onAdjustTypeChange={setAdjustType}
+              watchlistUpdating={watchlistUpdating}
+              canRemoveSymbol={!activeSymbol.isSignalGroup}
+              onRemoveSymbol={() => handleRemoveWatchSymbol(activeSymbol)}
+              onOpenMobileWatchlist={() => setMobileWatchlistOpen(true)}
+            />
+
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              {/* Drawing toolbar only on iPad/Desktop */}
+              <div className="hidden h-full md:flex">
+                <LeftToolbar
+                  visible={showTools}
+                  activeTool={drawingTool}
+                  onToolSelect={createOverlay}
+                  onClear={clearOverlays}
+                />
+              </div>
+              <div
+                className="relative min-w-0 flex-1 bg-[#0e121a]"
+                onClick={handleChartClick}
+                onTouchStart={handleChartTouch}
+                onTouchMove={handleChartTouch}
+              >
+                <div ref={chartHostRef} className="h-full w-full" />
+                {selectedTurningPoint && (
+                  <TurningPointActionPopup
+                    point={selectedTurningPoint}
+                    onClose={() => setSelectedTurningPoint(null)}
+                    onTrendSelect={handleTrendSelect}
+                  />
+                )}
+                {loadingCount > 0 && (
+                  <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-[#0b0e14]/45 backdrop-blur-[1px]">
+                    <div className="rounded-lg border border-[#222a3a] bg-[#12161f]/95 px-4 py-3 shadow-xl">
+                      <Spin tip={loadingText} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Futu-style bottom quick indicator switcher bar */}
+            <footer className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t border-[#222a3a] bg-[#12161f] px-2.5 text-[11px]">
+              <span className="mr-1 shrink-0 text-[#64748b]">主图</span>
+              {mainIndicators.map((name) => {
+                const active = mainIndicator === name;
+                return (
+                  <button
+                    key={`main-${name}`}
+                    type="button"
+                    onClick={() => setMainIndicator(name)}
+                    className={`shrink-0 rounded px-2 py-0.5 font-medium transition ${
+                      active
+                        ? "bg-[#2f6bff]/20 text-[#6ea0ff]"
+                        : "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                    }`}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+              <span className="mx-1.5 h-3 w-px shrink-0 bg-[#222a3a]" />
+              <span className="mr-1 shrink-0 text-[#64748b]">副图</span>
+              {paneIndicators.map((name) => {
+                const active = selectedPaneIndicators.includes(name);
+                return (
+                  <button
+                    key={`pane-${name}`}
+                    type="button"
+                    onClick={() => togglePaneIndicator(name)}
+                    className={`shrink-0 rounded px-2 py-0.5 font-medium transition ${
+                      active
+                        ? "bg-[#ff6a00]/20 text-[#ff944d]"
+                        : "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                    }`}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </footer>
+          </section>
         </section>
-      </section>
-      <SecuritySearchModal
-        open={securitySearchOpen}
-        keyword={securitySearchKeyword}
-        results={securitySearchResults}
-        loading={securitySearchLoading}
-        addingSymbol={addingWatchSymbol}
-        onKeywordChange={setSecuritySearchKeyword}
-        onSearch={handleSearchSecurities}
-        onAdd={handleAddSearchResult}
-        onClose={() => setSecuritySearchOpen(false)}
-      />
-    </main>
+        <SecuritySearchModal
+          open={securitySearchOpen}
+          keyword={securitySearchKeyword}
+          results={securitySearchResults}
+          loading={securitySearchLoading}
+          addingSymbol={addingWatchSymbol}
+          onKeywordChange={setSecuritySearchKeyword}
+          onSearch={handleSearchSecurities}
+          onAdd={handleAddSearchResult}
+          onClose={() => setSecuritySearchOpen(false)}
+        />
+      </main>
+    </ConfigProvider>
   );
 }
 
@@ -1650,7 +1788,7 @@ function TurningPointActionPopup({
 
   return (
     <div
-      className="absolute z-20 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm"
+      className="absolute z-20 rounded-lg border border-[#2a3448] bg-[#161c28] px-3 py-2 text-[#e5eaf3] shadow-xl"
       style={{
         left: popupLeft,
         top: popupTop,
@@ -1669,7 +1807,7 @@ function TurningPointActionPopup({
           ×
         </Button>
       </div>
-      <div className="mb-2 text-xs text-slate-500">
+      <div className="mb-2 text-xs text-[#8b98b0]">
         {formatDateFromTimestamp(point.timestamp)}
       </div>
       <Space size={6}>
@@ -1684,7 +1822,7 @@ function TurningPointActionPopup({
         <Button
           size="small"
           type="primary"
-          className="bg-[#089981]"
+          className="!bg-[#00b87c]"
           onClick={() => onTrendSelect("down")}
         >
           推下降
@@ -1696,6 +1834,7 @@ function TurningPointActionPopup({
 
 function TopToolbar({
   symbol,
+  latestQuote,
   periodValue,
   mainIndicator,
   selectedPaneIndicators,
@@ -1725,8 +1864,10 @@ function TopToolbar({
   watchlistUpdating,
   canRemoveSymbol,
   onRemoveSymbol,
+  onOpenMobileWatchlist,
 }: {
   symbol: WatchSymbol;
+  latestQuote: { close: number; change: number; changePct: number } | null;
   periodValue: string;
   mainIndicator: string;
   selectedPaneIndicators: string[];
@@ -1756,7 +1897,11 @@ function TopToolbar({
   watchlistUpdating: boolean;
   canRemoveSymbol: boolean;
   onRemoveSymbol: () => void;
+  onOpenMobileWatchlist: () => void;
 }) {
+  const shortTicker = symbol.ticker.replace(/\.(US|SH|SZ|HK)$/i, "");
+  const isUp = (latestQuote?.change ?? 0) >= 0;
+  const quoteColor = isUp ? "text-[#f23645]" : "text-[#00b87c]";
   const settings = (
     <Space direction="vertical" size={12}>
       <SettingRow label="缩放">
@@ -1773,7 +1918,14 @@ function TopToolbar({
           onChange={onScrollEnabledChange}
         />
       </SettingRow>
-      <SettingRow label="左侧工具">
+      <SettingRow label="自动刷新">
+        <Switch
+          size="small"
+          checked={autoRefreshEnabled}
+          onChange={onAutoRefreshEnabledChange}
+        />
+      </SettingRow>
+      <SettingRow label="左侧画线工具">
         <Switch size="small" checked={showTools} onChange={onShowToolsChange} />
       </SettingRow>
       <SettingRow label="转折点">
@@ -1805,7 +1957,7 @@ function TopToolbar({
         />
       </SettingRow>
       <div className="min-w-[220px]">
-        <div className="mb-2 flex items-center justify-between gap-4 text-sm text-slate-600">
+        <div className="mb-2 flex items-center justify-between gap-4 text-sm text-[#94a3b8]">
           <span>转折阈值</span>
           <InputNumber
             size="small"
@@ -1834,101 +1986,149 @@ function TopToolbar({
   );
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-3">
-      <div className="flex h-8 items-center gap-2 border-r border-slate-200 pr-3">
-        <StockOutlined className="text-[#1677ff]" />
-        <span className="text-base font-semibold text-slate-950">
-          {symbol.ticker}
-        </span>
-        <Tag color="success" bordered={false}>
-          接口
-        </Tag>
-      </div>
-
-      <Space size={2} className="shrink-0">
-        {periodOptions.map((item) => (
+    <header className="shrink-0 border-b border-[#222a3a] bg-[#12161f]">
+      {/* Row 1: Futu-style Quote Header Bar */}
+      <div className="flex h-11 items-center justify-between gap-2 border-b border-[#1c2333] px-2.5 md:px-3">
+        <div className="flex min-w-0 items-center gap-2">
           <Button
-            key={item.value}
-            size="small"
-            className="min-w-[44px] px-2 font-medium tracking-normal"
-            type={periodValue === item.value ? "primary" : "text"}
-            onClick={() => onPeriodChange(item.value)}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </Space>
-
-      <Divider type="vertical" />
-
-      <Dropdown
-        trigger={["click"]}
-        menu={{
-          selectable: true,
-          selectedKeys: [mainIndicator],
-          items: mainIndicators.map((name) => ({ key: name, label: name })),
-          onClick: ({ key }) => onMainIndicatorChange(key),
-        }}
-      >
-        <Button size="small" type="text">
-          指标 {mainIndicator}
-        </Button>
-      </Dropdown>
-
-      <Select
-        mode="multiple"
-        size="small"
-        value={selectedPaneIndicators}
-        className="min-w-[168px]"
-        maxTagCount="responsive"
-        placeholder="副图"
-        options={paneIndicators.map((name) => ({ label: name, value: name }))}
-        onChange={onPaneIndicatorsChange}
-      />
-
-      <Divider type="vertical" />
-
-      <Select
-        size="small"
-        value={adjustType}
-        className="w-[92px]"
-        options={adjustOptions}
-        onChange={onAdjustTypeChange}
-      />
-
-      <Divider type="vertical" />
-
-      <Button size="small" type="text">
-        实时区间
-      </Button>
-
-      <Space size={6} className="shrink-0 rounded-md bg-slate-50 px-2 py-1">
-        <span className="text-xs text-slate-600">自动刷新</span>
-        <Switch
-          size="small"
-          checked={autoRefreshEnabled}
-          onChange={onAutoRefreshEnabledChange}
-        />
-      </Space>
-
-      <Popover placement="bottomRight" trigger="click" content={settings}>
-        <Button size="small" type="text" icon={<SettingOutlined />}>
-          设置
-        </Button>
-      </Popover>
-
-      {canRemoveSymbol && (
-        <Tooltip title={`删除当前自选股 ${symbol.ticker}`}>
-          <Button
-            danger
             size="small"
             type="text"
-            icon={<DeleteOutlined />}
-            loading={watchlistUpdating}
-            onClick={onRemoveSymbol}
+            className="md:!hidden !text-[#cbd5e1]"
+            icon={<UnorderedListOutlined />}
+            onClick={onOpenMobileWatchlist}
           />
-        </Tooltip>
-      )}
+          <button
+            type="button"
+            onClick={onOpenMobileWatchlist}
+            className="flex min-w-0 items-baseline gap-2 text-left md:cursor-default"
+          >
+            <StockOutlined className="hidden text-[#2f6bff] md:inline" />
+            <span className="text-[15px] font-bold tracking-wide text-[#f1f5f9]">
+              {shortTicker}
+            </span>
+            {symbol.name && symbol.name !== symbol.ticker && (
+              <span className="hidden max-w-[160px] truncate text-xs text-[#8b98b0] sm:inline">
+                {symbol.name}
+              </span>
+            )}
+            <span className="rounded bg-[#1e2636] px-1.5 py-0.5 text-[10px] font-medium text-[#8b98b0]">
+              {symbol.market || "US"}
+            </span>
+          </button>
+
+          {latestQuote && (
+            <div className={`ml-1 flex items-baseline gap-1.5 font-mono tabular-nums ${quoteColor}`}>
+              <span className="text-[15px] font-bold">
+                {latestQuote.close >= 100
+                  ? latestQuote.close.toFixed(2)
+                  : latestQuote.close.toFixed(3)}
+              </span>
+              <span className="hidden text-xs sm:inline">
+                {isUp ? "+" : ""}
+                {latestQuote.change.toFixed(2)}
+              </span>
+              <span className="text-xs font-medium">
+                {isUp ? "+" : ""}
+                {latestQuote.changePct.toFixed(2)}%
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Select
+            size="small"
+            value={adjustType}
+            className="w-[78px]"
+            variant="filled"
+            options={adjustOptions}
+            onChange={onAdjustTypeChange}
+          />
+
+          <div className="hidden items-center gap-1.5 rounded bg-[#181f2c] px-2 py-0.5 lg:flex">
+            <span className="text-[11px] text-[#8b98b0]">实时</span>
+            <Switch
+              size="small"
+              checked={autoRefreshEnabled}
+              onChange={onAutoRefreshEnabledChange}
+            />
+          </div>
+
+          <Popover placement="bottomRight" trigger="click" content={settings}>
+            <Button
+              size="small"
+              type="text"
+              className="!text-[#94a3b8] hover:!text-white"
+              icon={<SettingOutlined />}
+            >
+              <span className="hidden sm:inline">设置</span>
+            </Button>
+          </Popover>
+
+          {canRemoveSymbol && (
+            <Tooltip title={`删除当前自选股 ${shortTicker}`}>
+              <Button
+                danger
+                size="small"
+                type="text"
+                icon={<DeleteOutlined />}
+                loading={watchlistUpdating}
+                onClick={onRemoveSymbol}
+              />
+            </Tooltip>
+          )}
+        </div>
+      </div>
+
+      {/* Row 2: Futu-style Period Strip + Quick Indicators */}
+      <div className="flex h-9 items-center justify-between gap-2 overflow-x-auto px-2.5 md:px-3">
+        <div className="flex shrink-0 items-center gap-0.5">
+          {periodOptions.map((item) => {
+            const active = periodValue === item.value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => onPeriodChange(item.value)}
+                className={`shrink-0 rounded px-2.5 py-1 text-xs font-medium transition ${
+                  active
+                    ? "bg-[#2f6bff] text-white"
+                    : "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="hidden shrink-0 items-center gap-1.5 md:flex">
+          <Dropdown
+            trigger={["click"]}
+            menu={{
+              selectable: true,
+              selectedKeys: [mainIndicator],
+              items: mainIndicators.map((name) => ({ key: name, label: name })),
+              onClick: ({ key }) => onMainIndicatorChange(key),
+            }}
+          >
+            <Button size="small" type="text" className="!text-xs !text-[#94a3b8] hover:!text-white">
+              主图 {mainIndicator}
+            </Button>
+          </Dropdown>
+
+          <Select
+            mode="multiple"
+            size="small"
+            value={selectedPaneIndicators}
+            className="min-w-[140px] max-w-[220px]"
+            maxTagCount="responsive"
+            placeholder="副图指标"
+            options={paneIndicators.map((name) => ({ label: name, value: name }))}
+            onChange={onPaneIndicatorsChange}
+          />
+        </div>
+      </div>
     </header>
   );
 }
@@ -1939,6 +2139,7 @@ function WatchlistCard({
   loading,
   error,
   collapsed,
+  mobileDrawer = false,
   onCollapsedChange,
   onOpenSearch,
   onSelect,
@@ -1948,6 +2149,7 @@ function WatchlistCard({
   loading: boolean;
   error: string | null;
   collapsed: boolean;
+  mobileDrawer?: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   onOpenSearch: () => void;
   onSelect: (symbol: WatchSymbol) => void;
@@ -1996,34 +2198,43 @@ function WatchlistCard({
       )
     : visibleSymbols;
 
-  if (collapsed) {
+  if (collapsed && !mobileDrawer) {
     return (
-      <aside className="flex h-full w-12 shrink-0 flex-col items-center rounded-lg border border-slate-200 bg-white py-3 transition-all">
+      <aside className="flex h-full w-10 shrink-0 flex-col items-center rounded-lg border border-[#222a3a] bg-[#12161f] py-2.5 transition-all">
         <Tooltip placement="right" title="展开自选股">
           <Button
+            size="small"
             type="text"
+            className="!text-[#8b98b0] hover:!text-white"
             icon={<MenuUnfoldOutlined />}
             onClick={() => onCollapsedChange(false)}
           />
         </Tooltip>
-        <div className="mt-3 [writing-mode:vertical-rl] text-xs font-medium tracking-wide text-slate-500">
-          自选股
+        <div className="mt-3 [writing-mode:vertical-rl] text-xs font-medium tracking-widest text-[#7c889e]">
+          自选
         </div>
       </aside>
     );
   }
 
   return (
-    <aside className="h-full min-h-0 w-[320px] shrink-0 rounded-lg border border-slate-200 bg-white transition-all">
-      <Card
-        size="small"
-        title="自选股"
-        extra={
+    <aside
+      className={
+        mobileDrawer
+          ? "flex h-full min-h-0 w-full flex-col bg-[#12161f]"
+          : "flex h-full min-h-0 w-[236px] shrink-0 flex-col overflow-hidden rounded-lg border border-[#222a3a] bg-[#12161f] transition-all lg:w-[264px]"
+      }
+    >
+      {/* Futu-style Watchlist Header */}
+      {!mobileDrawer && (
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#1c2333] px-3">
+          <span className="text-sm font-semibold text-[#e5eaf3]">自选</span>
           <Space size={2}>
             <Tooltip title="搜索添加自选股">
               <Button
                 size="small"
                 type="text"
+                className="!text-[#8b98b0] hover:!text-white"
                 icon={<PlusOutlined />}
                 onClick={onOpenSearch}
               />
@@ -2032,68 +2243,96 @@ function WatchlistCard({
               <Button
                 size="small"
                 type="text"
+                className="!text-[#8b98b0] hover:!text-white"
                 icon={<MenuFoldOutlined />}
                 onClick={() => onCollapsedChange(true)}
               />
             </Tooltip>
           </Space>
-        }
-        className="h-full"
-        styles={{ body: { height: "calc(100% - 38px)", padding: 8 } }}
-      >
-        <div className="flex h-full min-h-0 flex-col gap-2">
-          <Segmented
-            block
-            size="small"
-            value={selectedCategory}
-            options={visibleCategoryOptions.map((option) => ({
-              label: `${option.label} ${option.count}`,
-              value: option.value,
-            }))}
-            onChange={(value) => setActiveCategory(String(value))}
-          />
-          <Input.Search
-            allowClear
-            size="small"
-            placeholder="搜索代码 / 名称"
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-          />
-          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto">
-          {loading && (
-            <div className="px-2 py-1 text-xs text-slate-400">加载中...</div>
-          )}
-          {error && !loading && (
-            <div className="px-2 py-1 text-xs text-amber-600">{error}</div>
-          )}
-          {searchedSymbols.map((item) => {
-            const active = item.ticker === activeTicker;
-            return (
-              <button
-                key={item.ticker}
-                type="button"
-                onClick={() => onSelect(item)}
-                className={`rounded-md border px-3 py-2 text-left transition-colors ${
-                  active
-                    ? "border-[#1677ff] bg-blue-50 text-[#1677ff]"
-                    : "border-transparent bg-white text-slate-700 hover:border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold">{item.ticker}</span>
-                  <Tag color={active ? "processing" : "default"} bordered={false}>
-                    {item.market}
-                  </Tag>
+        </div>
+      )}
+
+      {/* Category tabs */}
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#1c2333] px-2 py-1.5">
+        {visibleCategoryOptions.map((option) => {
+          const active = option.value === selectedCategory;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => setActiveCategory(option.value)}
+              className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium transition ${
+                active
+                  ? "bg-[#2f6bff]/20 text-[#6ea0ff]"
+                  : "text-[#7c889e] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+              }`}
+            >
+              {option.label}
+              {option.count > 0 ? ` ${option.count}` : ""}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Filter input */}
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-[#1c2333] px-2 py-2">
+        <Input.Search
+          allowClear
+          size="small"
+          placeholder="筛选代码 / 名称"
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+        />
+        {mobileDrawer && (
+          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={onOpenSearch}>
+            添加
+          </Button>
+        )}
+      </div>
+
+      {/* Column headers */}
+      <div className="flex shrink-0 items-center justify-between border-b border-[#1c2333] px-3 py-1 text-[10px] text-[#64748b]">
+        <span>代码 / 名称</span>
+        <span>市场</span>
+      </div>
+
+      {/* Stock rows */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+        {loading && (
+          <div className="px-3 py-2 text-xs text-[#64748b]">加载中...</div>
+        )}
+        {error && !loading && (
+          <div className="px-3 py-2 text-xs text-amber-400">{error}</div>
+        )}
+        {searchedSymbols.map((item) => {
+          const active = item.ticker === activeTicker;
+          const shortCode = item.ticker.replace(/\.(US|SH|SZ|HK)$/i, "");
+          return (
+            <button
+              key={item.ticker}
+              type="button"
+              onClick={() => onSelect(item)}
+              className={`flex items-center justify-between gap-2 border-b border-[#19202e] px-3 py-2 text-left transition-colors ${
+                active
+                  ? "border-l-2 border-l-[#2f6bff] bg-[#1b2436]"
+                  : "border-l-2 border-l-transparent hover:bg-[#161c28]"
+              }`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className={`truncate text-[13px] font-semibold ${active ? "text-[#6ea0ff]" : "text-[#e5eaf3]"}`}>
+                  {shortCode}
                 </div>
-                <div className="mt-1 truncate text-xs text-slate-500">
+                <div className="mt-0.5 truncate text-[11px] text-[#7c889e]">
                   {item.name}
                 </div>
-              </button>
-            );
-          })}
-          </div>
-        </div>
-      </Card>
+              </div>
+              <span className="shrink-0 rounded bg-[#1d2535] px-1.5 py-0.5 text-[10px] font-medium text-[#8b98b0]">
+                {item.market || "US"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </aside>
   );
 }
@@ -2193,16 +2432,18 @@ function LeftToolbar({
   onToolSelect: (tool: DrawingTool) => void;
   onClear: () => void;
 }) {
+  if (!visible) return null;
   return (
-    <aside
-      className={`min-h-0 overflow-hidden border-r border-slate-200 bg-white transition-opacity ${visible ? "opacity-100" : "opacity-0"}`}
-    >
-      <div className="flex h-full w-[52px] flex-col items-center gap-1 py-3">
+    <aside className="min-h-0 overflow-hidden border-r border-[#1f2838] bg-[#12161f]">
+      <div className="flex h-full w-10 flex-col items-center gap-1 py-2">
         {drawingTools.map((tool) => (
           <Tooltip key={tool.overlay} placement="right" title={tool.label}>
             <Button
+              size="small"
               className={
-                activeTool === tool.overlay ? "bg-blue-50 text-[#1677ff]" : ""
+                activeTool === tool.overlay
+                  ? "!bg-[#2f6bff]/20 !text-[#6ea0ff]"
+                  : "!text-[#7c889e] hover:!text-white"
               }
               type="text"
               icon={tool.icon}
@@ -2210,24 +2451,25 @@ function LeftToolbar({
             />
           </Tooltip>
         ))}
-        <Divider className="my-2" />
+        <Divider className="my-1.5 !border-[#1f2838]" />
         <Tooltip placement="right" title="显示/隐藏">
-          <Button type="text" icon={<EyeOutlined />} />
+          <Button size="small" type="text" className="!text-[#7c889e]" icon={<EyeOutlined />} />
         </Tooltip>
         <Tooltip placement="right" title="锁定">
-          <Button type="text" icon={<LockOutlined />} />
+          <Button size="small" type="text" className="!text-[#7c889e]" icon={<LockOutlined />} />
         </Tooltip>
         <div className="flex-1" />
         <Tooltip placement="right" title="清除画线">
           <Button
             danger
+            size="small"
             type="text"
             icon={<DeleteOutlined />}
             onClick={onClear}
           />
         </Tooltip>
         <Tooltip placement="right" title="重置">
-          <Button type="text" icon={<ClearOutlined />} onClick={onClear} />
+          <Button size="small" type="text" className="!text-[#7c889e]" icon={<ClearOutlined />} onClick={onClear} />
         </Tooltip>
       </div>
     </aside>
@@ -2243,7 +2485,7 @@ function SettingRow({
 }) {
   return (
     <div className="flex min-w-[140px] items-center justify-between gap-6">
-      <span className="text-sm text-slate-600">{label}</span>
+      <span className="text-sm text-[#cbd5e1]">{label}</span>
       {children}
     </div>
   );
