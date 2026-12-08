@@ -351,6 +351,7 @@ const NTP_SIGNAL_GROUP_ID = "ntp-signals";
 const LMACD_SIGNAL_GROUP_ID = "lmacd-signals";
 const ORB_OVERLAY_GROUP_ID = "orb-overlays";
 const DAILY_TREND_GROUP_ID = "daily-trend-segments";
+const PRICE_GAP_GROUP_ID = "price-gaps";
 const NTP_INDICATOR = "NTP";
 const ORB_INDICATOR = "ORB";
 const ORB_RANGE_MINUTES = 30;
@@ -443,7 +444,202 @@ const turningPointTheme: Record<
 };
 
 function getTurningPointTheme(kind: TurningPointKind) {
+  if (activeChartThemeMode === "dark") {
+    return kind === "high"
+      ? {
+          textColor: "#ff9aa2",
+          backgroundColor: "rgba(242, 54, 69, 0.24)",
+          borderColor: "rgba(255, 107, 120, 0.85)",
+          lineColor: "rgba(242, 54, 69, 0.45)",
+          popupShadow: "0 12px 30px rgba(0, 0, 0, 0.45)",
+        }
+      : {
+          textColor: "#6ee7b7",
+          backgroundColor: "rgba(16, 185, 129, 0.24)",
+          borderColor: "rgba(52, 211, 153, 0.85)",
+          lineColor: "rgba(16, 185, 129, 0.45)",
+          popupShadow: "0 12px 30px rgba(0, 0, 0, 0.45)",
+        };
+  }
   return turningPointTheme[kind];
+}
+
+type PriceGapOverlayData = {
+  direction: "up" | "down";
+  low: number;
+  high: number;
+};
+
+const priceGapOverlay: OverlayTemplate<PriceGapOverlayData> = {
+  name: "priceGap",
+  totalStep: 3,
+  needDefaultPointFigure: false,
+  needDefaultXAxisFigure: false,
+  needDefaultYAxisFigure: false,
+  createPointFigures: ({ overlay, coordinates, bounding }) => {
+    if (coordinates.length < 2) return [];
+    const [start, end] = coordinates;
+    if (!start || !end) return [];
+    const leftX = Math.max(0, start.x);
+    if (leftX > bounding.width) return [];
+    const rightX = Math.max(leftX + 12, bounding.width);
+    const topY = Math.min(start.y, end.y);
+    const bottomY = Math.max(start.y, end.y);
+    const height = Math.max(2, bottomY - topY);
+    const data = overlay.extendData as PriceGapOverlayData;
+    const isUp = data.direction === "up";
+    const isDark = activeChartThemeMode === "dark";
+    const fill = isUp
+      ? isDark
+        ? "rgba(242, 54, 69, 0.14)"
+        : "rgba(242, 54, 69, 0.10)"
+      : isDark
+        ? "rgba(0, 184, 124, 0.14)"
+        : "rgba(8, 153, 129, 0.10)";
+    const border = isUp
+      ? isDark
+        ? "rgba(255, 107, 120, 0.55)"
+        : "rgba(242, 54, 69, 0.45)"
+      : isDark
+        ? "rgba(52, 211, 153, 0.55)"
+        : "rgba(8, 153, 129, 0.45)";
+    const textColor = isUp
+      ? isDark
+        ? "#ff9aa2"
+        : "#b91c1c"
+      : isDark
+        ? "#6ee7b7"
+        : "#047857";
+    const lowStr = data.low >= 100 ? data.low.toFixed(2) : data.low.toFixed(3);
+    const highStr = data.high >= 100 ? data.high.toFixed(2) : data.high.toFixed(3);
+
+    return [
+      {
+        type: "rect",
+        attrs: {
+          x: leftX,
+          y: topY,
+          width: rightX - leftX,
+          height,
+        },
+        styles: {
+          style: "stroke_fill",
+          color: fill,
+          borderColor: border,
+          borderSize: 1,
+          borderStyle: "dashed",
+          borderDashedValue: [4, 4],
+        },
+        ignoreEvent: true,
+      },
+      {
+        type: "text",
+        attrs: {
+          x: Math.min(rightX - 6, leftX + 6),
+          y: topY + height / 2,
+          text: `${isUp ? "向上缺口" : "向下缺口"} ${lowStr}-${highStr}`,
+          align: "left",
+          baseline: "middle",
+        },
+        styles: {
+          color: textColor,
+          size: 10,
+          weight: "500",
+          backgroundColor: "transparent",
+        },
+        ignoreEvent: true,
+      },
+    ];
+  },
+};
+
+registerOverlay(priceGapOverlay);
+
+function renderPriceGapOverlays(
+  chart: Chart | null,
+  bars: KLineData[],
+  visible: boolean,
+) {
+  if (!chart) return;
+  chart.removeOverlay({ groupId: PRICE_GAP_GROUP_ID });
+  if (!visible || bars.length < 2) return;
+
+  const gaps: Array<{
+    timestamp: number;
+    endTimestamp: number;
+    direction: "up" | "down";
+    low: number;
+    high: number;
+  }> = [];
+
+  for (let i = 1; i < bars.length; i += 1) {
+    const prev = bars[i - 1];
+    const curr = bars[i];
+    if (curr.low > prev.high) {
+      let gapLow = prev.high;
+      let gapHigh = curr.low;
+      let filled = false;
+      for (let j = i + 1; j < bars.length; j += 1) {
+        if (bars[j].low <= gapLow) {
+          filled = true;
+          break;
+        }
+        if (bars[j].low < gapHigh) {
+          gapHigh = bars[j].low;
+        }
+      }
+      if (!filled && gapHigh > gapLow) {
+        gaps.push({
+          timestamp: curr.timestamp,
+          endTimestamp: bars[bars.length - 1].timestamp,
+          direction: "up",
+          low: gapLow,
+          high: gapHigh,
+        });
+      }
+    } else if (curr.high < prev.low) {
+      let gapLow = curr.high;
+      let gapHigh = prev.low;
+      let filled = false;
+      for (let j = i + 1; j < bars.length; j += 1) {
+        if (bars[j].high >= gapHigh) {
+          filled = true;
+          break;
+        }
+        if (bars[j].high > gapLow) {
+          gapLow = bars[j].high;
+        }
+      }
+      if (!filled && gapHigh > gapLow) {
+        gaps.push({
+          timestamp: curr.timestamp,
+          endTimestamp: bars[bars.length - 1].timestamp,
+          direction: "down",
+          low: gapLow,
+          high: gapHigh,
+        });
+      }
+    }
+  }
+
+  const recentGaps = gaps.slice(-6);
+  for (const gap of recentGaps) {
+    chart.createOverlay({
+      name: "priceGap",
+      groupId: PRICE_GAP_GROUP_ID,
+      paneId: "candle_pane",
+      lock: true,
+      points: [
+        { timestamp: gap.timestamp, value: gap.high },
+        { timestamp: gap.endTimestamp, value: gap.low },
+      ],
+      extendData: {
+        direction: gap.direction,
+        low: gap.low,
+        high: gap.high,
+      },
+    } as OverlayCreate);
+  }
 }
 
 const trendTurnMarkerOverlay: OverlayTemplate<TurningPointMarkerData> = {
@@ -923,8 +1119,8 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   const marketBarsRef = useRef<KLineData[]>([]);
   const turningPointsRef = useRef<TurningPoint[]>([]);
   const dailyTrendSegmentsRef = useRef<DailyTrendSegment[]>([]);
-  const showTurningPointsRef = useRef(true);
-  const showDailyTrendSegmentsRef = useRef(true);
+  const showTurningPointsRef = useRef(false);
+  const showDailyTrendSegmentsRef = useRef(false);
   const initialTurningThreshold = useMemo(() => readStoredTurningThreshold(), []);
   const turningThresholdRef = useRef(initialTurningThreshold);
   const projectionRef = useRef<GannProjectionPayload | null>(null);
@@ -970,8 +1166,10 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     change: number;
     changePct: number;
   } | null>(null);
-  const [showTurningPoints, setShowTurningPoints] = useState(true);
-  const [showDailyTrendSegments, setShowDailyTrendSegments] = useState(true);
+  const [showTurningPoints, setShowTurningPoints] = useState(false);
+  const [showDailyTrendSegments, setShowDailyTrendSegments] = useState(false);
+  const [showGaps, setShowGaps] = useState(true);
+  const showGapsRef = useRef(true);
   const [turningThreshold, setTurningThreshold] = useState(
     initialTurningThreshold,
   );
@@ -1162,7 +1360,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
 
     if (!chart) return;
     chartRef.current = chart;
-    if (version === 2) chart.setBarSpace(Math.max(2, (host.clientWidth - 52) / 86));
+    chart.setBarSpace(host.clientWidth < 768 ? 4.5 : 5.5);
     chart.setDataLoader({
       getBars: async ({
         type,
@@ -1243,6 +1441,11 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               chart,
               marketBarsRef.current,
               mainIndicatorRef.current === ORB_INDICATOR,
+            );
+            renderPriceGapOverlays(
+              chart,
+              marketBarsRef.current,
+              showGapsRef.current,
             );
           } catch (error) {
             console.warn("K line api failed", error);
@@ -1611,7 +1814,19 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
       marketBarsRef.current,
       paneIndicatorsRef.current.includes("LMACD"),
     );
+    turningPointsRef.current = renderTrendTurningPoints(
+      chart,
+      marketBarsRef.current,
+      showTurningPointsRef.current,
+      turningThresholdRef.current,
+    );
+    renderPriceGapOverlays(chart, marketBarsRef.current, showGapsRef.current);
   }, [chartThemeMode, version]);
+
+  useEffect(() => {
+    showGapsRef.current = showGaps;
+    renderPriceGapOverlays(chartRef.current, marketBarsRef.current, showGaps);
+  }, [showGaps]);
 
   const togglePaneIndicator = (name: string) => {
     setSelectedPaneIndicators((prev) =>
@@ -1725,6 +1940,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               showTools={showTools}
               showTurningPoints={showTurningPoints}
               showDailyTrendSegments={showDailyTrendSegments}
+              showGaps={showGaps}
               turningThreshold={turningThreshold}
               showMainProjection={showMainProjection}
               showCrossProjection={showCrossProjection}
@@ -1739,6 +1955,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               onShowToolsChange={setShowTools}
               onShowTurningPointsChange={setShowTurningPoints}
               onShowDailyTrendSegmentsChange={setShowDailyTrendSegments}
+              onShowGapsChange={setShowGaps}
               onTurningThresholdChange={setTurningThreshold}
               onShowMainProjectionChange={setShowMainProjection}
               onShowCrossProjectionChange={setShowCrossProjection}
@@ -1940,6 +2157,7 @@ function TopToolbar({
   showTools,
   showTurningPoints,
   showDailyTrendSegments,
+  showGaps,
   turningThreshold,
   showMainProjection,
   showCrossProjection,
@@ -1954,6 +2172,7 @@ function TopToolbar({
   onShowToolsChange,
   onShowTurningPointsChange,
   onShowDailyTrendSegmentsChange,
+  onShowGapsChange,
   onTurningThresholdChange,
   onShowMainProjectionChange,
   onShowCrossProjectionChange,
@@ -1975,6 +2194,7 @@ function TopToolbar({
   showTools: boolean;
   showTurningPoints: boolean;
   showDailyTrendSegments: boolean;
+  showGaps: boolean;
   turningThreshold: number;
   showMainProjection: boolean;
   showCrossProjection: boolean;
@@ -1989,6 +2209,7 @@ function TopToolbar({
   onShowToolsChange: (value: boolean) => void;
   onShowTurningPointsChange: (value: boolean) => void;
   onShowDailyTrendSegmentsChange: (value: boolean) => void;
+  onShowGapsChange: (value: boolean) => void;
   onTurningThresholdChange: (value: number) => void;
   onShowMainProjectionChange: (value: boolean) => void;
   onShowCrossProjectionChange: (value: boolean) => void;
@@ -2028,6 +2249,13 @@ function TopToolbar({
       </SettingRow>
       <SettingRow label="左侧画线工具">
         <Switch size="small" checked={showTools} onChange={onShowToolsChange} />
+      </SettingRow>
+      <SettingRow label="跳空缺口">
+        <Switch
+          size="small"
+          checked={showGaps}
+          onChange={onShowGapsChange}
+        />
       </SettingRow>
       <SettingRow label="转折点">
         <Switch
