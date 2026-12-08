@@ -1,25 +1,34 @@
 import {
   BellFilled,
   BellOutlined,
-  PlusOutlined,
   ReloadOutlined,
   SaveOutlined,
+  SearchOutlined,
   SendOutlined,
 } from '@ant-design/icons'
-import { Button, Card, Checkbox, Empty, Input, Radio, Space, Switch, Tag, message } from 'antd'
+import { Button, Card, Checkbox, Empty, Input, Radio, Space, Spin, Switch, Tag, message } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { saveKLineActiveSymbol } from '../utils/kLineStore'
 
 const API_BASE = 'https://n1-longbridge.johnnywwy.com'
 const PUSH_API = `${API_BASE}/api/push`
 const INTRADAY_API = `${API_BASE}/api/intraday-signals`
+const SEARCH_API = `${API_BASE}/api/securities/search`
 
 const PERIOD_OPTIONS = [
-  { label: '1分钟 (1m)', value: '1m' },
-  { label: '3分钟 (3m)', value: '3m' },
-  { label: '5分钟 (5m)', value: '5m' },
-  { label: '15分钟 (15m)', value: '15m' },
+  { label: '1分钟', value: '1m' },
+  { label: '3分钟', value: '3m' },
+  { label: '5分钟', value: '5m' },
+  { label: '15分钟', value: '15m' },
 ]
+
+const PERIOD_LABEL_MAP: Record<string, string> = {
+  '1m': '1分钟',
+  '3m': '3分钟',
+  '5m': '5分钟',
+  '15m': '15分钟',
+}
 
 const QUICK_SYMBOLS = [
   'SPY.US',
@@ -33,6 +42,13 @@ const QUICK_SYMBOLS = [
   'GOOGL.US',
   'AMD.US',
 ]
+
+interface SearchStock {
+  symbol: string
+  name?: string
+  nameCn?: string
+  nameEn?: string
+}
 
 interface ActiveSetup {
   direction: 'long' | 'short'
@@ -92,12 +108,15 @@ async function getSwRegistration() {
   return navigator.serviceWorker.ready
 }
 
-function normalizeSymbolInput(raw: string) {
-  const cleaned = raw.trim().toUpperCase()
-  if (!cleaned) return ''
-  if (cleaned.includes('.')) return cleaned
-  if (/^[A-Z][A-Z0-9.-]*$/.test(cleaned)) return `${cleaned}.US`
-  return cleaned
+function formatSymbolDisplay(symbol: string) {
+  return String(symbol || '').replace(/\.(US|SH|SZ|HK)$/i, '')
+}
+
+function marketLabel(symbol: string) {
+  if (symbol.endsWith('.US')) return '美股'
+  if (symbol.endsWith('.HK')) return '港股'
+  if (symbol.endsWith('.SH') || symbol.endsWith('.SZ')) return 'A股'
+  return ''
 }
 
 function formatTime(iso: string | null | undefined) {
@@ -127,10 +146,13 @@ export default function IntradaySignalPage() {
 
   const [enabled, setEnabled] = useState(true)
   const [symbols, setSymbols] = useState<string[]>([])
-  const [symbolInput, setSymbolInput] = useState('')
   const [periods, setPeriods] = useState<string[]>(['1m'])
   const [tradeSessions, setTradeSessions] = useState<'intraday' | 'all'>('intraday')
   const [ntpOnlyAfterLmacd, setNtpOnlyAfterLmacd] = useState(true)
+
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<SearchStock[]>([])
+  const [searching, setSearching] = useState(false)
 
   const [pushSupported] = useState(
     () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
@@ -177,14 +199,47 @@ export default function IntradaySignalPage() {
       .catch(() => setPushSubscribed(false))
   }, [pushSupported])
 
-  const addSymbol = (raw: string) => {
-    const parts = raw
-      .split(/[\s,，;；]+/)
-      .map(normalizeSymbolInput)
-      .filter(Boolean)
-    if (!parts.length) return
-    setSymbols(prev => Array.from(new Set([...prev, ...parts])))
-    setSymbolInput('')
+  useEffect(() => {
+    const q = searchQuery.trim()
+    if (!q) {
+      setSearchResults([])
+      setSearching(false)
+      return
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      setSearching(true)
+      void fetch(`${SEARCH_API}?q=${encodeURIComponent(q)}&limit=15`, {
+        signal: controller.signal,
+      })
+        .then(async res => {
+          const payload = await res.json()
+          if (!res.ok || !payload.success) throw new Error(payload.message || '搜索失败')
+          return (payload.data || []) as SearchStock[]
+        })
+        .then(items => {
+          if (!controller.signal.aborted) {
+            setSearchResults(items.filter(item => /\.(US|SH|SZ|HK)$/i.test(item.symbol)))
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSearchResults([])
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false)
+        })
+    }, 280)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [searchQuery])
+
+  const addSymbol = (symbol: string) => {
+    const normalized = symbol.trim().toUpperCase()
+    if (!normalized) return
+    setSymbols(prev => (prev.includes(normalized) ? prev : [...prev, normalized]))
   }
 
   const removeSymbol = (target: string) => {
@@ -293,6 +348,11 @@ export default function IntradaySignalPage() {
     }
   }
 
+  const openKline = (symbol: string) => {
+    saveKLineActiveSymbol({ ticker: symbol })
+    navigate('/kline')
+  }
+
   return (
     <div className="mx-auto max-w-4xl px-4 pt-4 pb-28">
       {contextHolder}
@@ -362,8 +422,8 @@ export default function IntradaySignalPage() {
         >
           <Space direction="vertical" size="middle" className="w-full">
             <div>
-              <div className="mb-1.5 text-xs font-medium text-foreground">监控大票列表（{symbols.length} 只）</div>
-              <div className="mb-2 flex flex-wrap gap-1.5">
+              <div className="mb-1.5 text-xs font-medium text-foreground">监控列表（{symbols.length} 只）</div>
+              <div className="mb-2.5 flex flex-wrap gap-1.5">
                 {symbols.map(sym => (
                   <Tag
                     key={sym}
@@ -374,31 +434,68 @@ export default function IntradaySignalPage() {
                       removeSymbol(sym)
                     }}
                   >
-                    {sym}
+                    {formatSymbolDisplay(sym)}
                   </Tag>
                 ))}
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Input
-                  value={symbolInput}
-                  onChange={e => setSymbolInput(e.target.value)}
-                  onPressEnter={() => addSymbol(symbolInput)}
-                  placeholder="输入代码如 SPY 或 NVDA.US（回车添加，支持逗号批量）"
-                  className="max-w-sm"
-                />
-                <Button icon={<PlusOutlined />} onClick={() => addSymbol(symbolInput)}>
-                  添加
-                </Button>
-              </div>
+
+              <Input
+                allowClear
+                prefix={<SearchOutlined className="text-muted" />}
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="搜索股票代码或名称，如 SPY、英伟达、苹果、TSLA"
+                className="max-w-md"
+              />
+
+              {searchQuery.trim() && (
+                <div className="mt-2 max-h-60 overflow-y-auto rounded-lg border border-separator/60 bg-surface p-1.5">
+                  {searching ? (
+                    <div className="flex items-center justify-center py-4">
+                      <Spin size="small" />
+                      <span className="ml-2 text-xs text-muted">正在搜索…</span>
+                    </div>
+                  ) : searchResults.length ? (
+                    <div className="space-y-1">
+                      {searchResults.map(stock => {
+                        const exists = symbols.includes(stock.symbol)
+                        const displayName = stock.nameCn || stock.name || stock.nameEn || stock.symbol
+                        return (
+                          <button
+                            key={stock.symbol}
+                            type="button"
+                            disabled={exists}
+                            onClick={() => {
+                              addSymbol(stock.symbol)
+                              setSearchQuery('')
+                              setSearchResults([])
+                            }}
+                            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition hover:bg-default disabled:opacity-50"
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-medium text-foreground">
+                                {formatSymbolDisplay(stock.symbol)}
+                                <span className="ml-2 text-xs font-normal text-muted">{displayName}</span>
+                              </span>
+                            </span>
+                            <span className="ml-2 shrink-0 text-xs text-accent">
+                              {exists ? '已添加' : `+ 添加${marketLabel(stock.symbol) ? ` (${marketLabel(stock.symbol)})` : ''}`}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="py-3 text-center text-xs text-muted">未找到匹配标的</div>
+                  )}
+                </div>
+              )}
+
               <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
                 <span>快捷添加：</span>
                 {QUICK_SYMBOLS.filter(s => !symbols.includes(s)).map(sym => (
-                  <Tag
-                    key={sym}
-                    className="cursor-pointer"
-                    onClick={() => addSymbol(sym)}
-                  >
-                    + {sym}
+                  <Tag key={sym} className="cursor-pointer" onClick={() => addSymbol(sym)}>
+                    + {formatSymbolDisplay(sym)}
                   </Tag>
                 ))}
               </div>
@@ -431,7 +528,7 @@ export default function IntradaySignalPage() {
               <div className="flex items-center gap-2">
                 <Switch checked={ntpOnlyAfterLmacd} onChange={setNtpOnlyAfterLmacd} />
                 <span className="text-xs text-foreground">
-                  NTP 卖1/卖2、买1/买2 仅在 LMACD 开仓信号后提醒（防刷屏）
+                  先 LMACD 开仓，再提醒 NTP 止盈（防刷屏）
                 </span>
               </div>
             </div>
@@ -461,11 +558,13 @@ export default function IntradaySignalPage() {
               {status.subscriptions.map(item => (
                 <div
                   key={`${item.symbol}-${item.period}`}
-                  className="flex items-center justify-between rounded-lg border border-separator/60 px-3 py-2 text-xs"
+                  onClick={() => openKline(item.symbol)}
+                  className="flex cursor-pointer items-center justify-between rounded-lg border border-separator/60 px-3 py-2 text-xs transition hover:border-accent"
                 >
                   <div>
                     <div className="font-medium text-foreground">
-                      {item.symbol} <Tag className="ml-1">{item.period}</Tag>
+                      {formatSymbolDisplay(item.symbol)}
+                      <Tag className="ml-1.5">{PERIOD_LABEL_MAP[item.period] || item.period}</Tag>
                     </div>
                     <div className="text-muted">
                       预热 {item.barCount} 根 · 最新 {formatTime(item.lastBarTimestamp)}
@@ -474,7 +573,7 @@ export default function IntradaySignalPage() {
                   <div className="text-right">
                     {item.activeSetup ? (
                       <Tag color={item.activeSetup.direction === 'long' ? 'green' : 'red'}>
-                        {item.activeSetup.direction === 'long' ? '做多跟踪' : '做空跟踪'} @{' '}
+                        {item.activeSetup.direction === 'long' ? '做多跟踪' : '做空跟踪'} $
                         {item.activeSetup.entryPrice.toFixed(2)}
                       </Tag>
                     ) : (
@@ -495,7 +594,7 @@ export default function IntradaySignalPage() {
               {status.recentAlerts.map(alert => (
                 <div
                   key={alert.id}
-                  onClick={() => navigate('/kline')}
+                  onClick={() => openKline(alert.symbol)}
                   className="cursor-pointer rounded-lg border border-separator/60 px-3 py-2 transition hover:border-accent"
                 >
                   <div className="flex items-center justify-between gap-2 text-sm font-medium text-foreground">
