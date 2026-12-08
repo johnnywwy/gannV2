@@ -168,6 +168,17 @@ export default function WatchlistPage() {
   }, [loadStocks])
 
   useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ handled: boolean; promises: Promise<unknown>[] }>).detail
+      if (!detail) return
+      detail.handled = true
+      detail.promises.push(loadStocks(true))
+    }
+    window.addEventListener('gann:pull-refresh', onPullRefresh)
+    return () => window.removeEventListener('gann:pull-refresh', onPullRefresh)
+  }, [loadStocks])
+
+  useEffect(() => {
     if (!adding || !query.trim()) {
       setResults([])
       setSearching(false)

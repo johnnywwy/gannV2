@@ -1742,6 +1742,19 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   };
 
   useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ handled: boolean; promises: Promise<unknown>[] }>).detail
+      if (!detail) return
+      detail.handled = true
+      marketRequestCache.clear();
+      chartRef.current?.resetData();
+      detail.promises.push(loadWatchSymbols({ preserveActive: true }).catch(() => {}));
+    };
+    window.addEventListener("gann:pull-refresh", onPullRefresh);
+    return () => window.removeEventListener("gann:pull-refresh", onPullRefresh);
+  }, []);
+
+  useEffect(() => {
     const prevHtmlOverflow = document.documentElement.style.overflow;
     const prevBodyOverflow = document.body.style.overflow;
     document.documentElement.style.overflow = "hidden";

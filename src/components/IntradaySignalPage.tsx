@@ -1,7 +1,6 @@
 import {
   BellFilled,
   BellOutlined,
-  ReloadOutlined,
   SaveOutlined,
   SearchOutlined,
   SendOutlined,
@@ -139,7 +138,7 @@ export default function IntradaySignalPage() {
   const navigate = useNavigate()
   const [messageApi, contextHolder] = message.useMessage()
 
-  const [loading, setLoading] = useState(true)
+  const [, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [pushLoading, setPushLoading] = useState(false)
   const [status, setStatus] = useState<IntradayStatusData | null>(null)
@@ -189,6 +188,17 @@ export default function IntradaySignalPage() {
 
   useEffect(() => {
     void fetchStatus(false)
+  }, [fetchStatus])
+
+  useEffect(() => {
+    const onPullRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ handled: boolean; promises: Promise<unknown>[] }>).detail
+      if (!detail) return
+      detail.handled = true
+      detail.promises.push(fetchStatus(true))
+    }
+    window.addEventListener('gann:pull-refresh', onPullRefresh)
+    return () => window.removeEventListener('gann:pull-refresh', onPullRefresh)
   }, [fetchStatus])
 
   useEffect(() => {
@@ -357,16 +367,11 @@ export default function IntradaySignalPage() {
     <div className="mx-auto max-w-4xl px-4 pt-4 pb-20">
       {contextHolder}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">日内信号提醒</h1>
-          <p className="text-xs text-muted">
-            收线确认触发 · LMACD 底部买入/顶部卖出开仓 · NTP 卖1/卖2、买1/买2 出场参考
-          </p>
-        </div>
-        <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchStatus(false)}>
-          刷新状态
-        </Button>
+      <div className="mb-4">
+        <h1 className="text-xl font-semibold text-foreground">日内信号提醒</h1>
+        <p className="text-xs text-muted">
+          收线确认触发 · LMACD 底部买入/顶部卖出开仓 · NTP 卖1/卖2、买1/买2 出场参考
+        </p>
       </div>
 
       <Space direction="vertical" size="middle" className="w-full">

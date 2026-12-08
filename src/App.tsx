@@ -115,9 +115,11 @@ function App() {
 }
 
 function PullToRefresh() {
+  const location = useLocation()
   const start = useRef<number | null>(null)
   const distance = useRef(0)
   const [pull, setPull] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     const reset = () => {
@@ -126,21 +128,31 @@ function PullToRefresh() {
       setPull(0)
     }
     const begin = (event: TouchEvent) => {
-      if (!window.matchMedia('(max-width: 767px)').matches || window.scrollY > 0 || event.touches.length !== 1) return
+      if (refreshing || window.scrollY > 0 || event.touches.length !== 1) return
       const target = event.target as Element
       if (target.closest('input, button, canvas, textarea, select')) return
       start.current = event.touches[0].clientY
     }
     const move = (event: TouchEvent) => {
-      if (start.current === null) return
+      if (start.current === null || refreshing) return
       if (window.scrollY > 0 || event.touches.length !== 1) return reset()
       distance.current = Math.max(0, event.touches[0].clientY - start.current)
       setPull(Math.min(distance.current, 120))
     }
     const end = () => {
-      const refresh = distance.current >= 90
+      const shouldRefresh = distance.current >= 80
       reset()
-      if (refresh) window.location.reload()
+      if (!shouldRefresh) return
+      setRefreshing(true)
+      const detail = { pathname: location.pathname, handled: false, promises: [] as Promise<unknown>[] }
+      window.dispatchEvent(new CustomEvent('gann:pull-refresh', { detail }))
+      if (detail.handled) {
+        void Promise.allSettled(detail.promises).finally(() => {
+          window.setTimeout(() => setRefreshing(false), 300)
+        })
+      } else {
+        window.location.reload()
+      }
     }
     document.addEventListener('touchstart', begin, { passive: true })
     document.addEventListener('touchmove', move, { passive: true })
@@ -152,13 +164,13 @@ function PullToRefresh() {
       document.removeEventListener('touchend', end)
       document.removeEventListener('touchcancel', reset)
     }
-  }, [])
+  }, [location.pathname, refreshing])
 
-  if (pull < 15) return null
+  if (!refreshing && pull < 15) return null
   return (
-    <div role="status" className="pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-[60] flex justify-center md:hidden">
-      <span className="rounded-full border border-separator bg-surface px-4 py-2 text-sm text-foreground shadow-lg">
-        {pull >= 90 ? '松开刷新' : '下拉刷新'}
+    <div role="status" className="pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-[60] flex justify-center">
+      <span className="rounded-full border border-separator bg-surface/95 px-4 py-1.5 text-xs font-medium text-foreground shadow-lg backdrop-blur-md">
+        {refreshing ? '正在刷新…' : pull >= 80 ? '松开刷新' : '下拉刷新'}
       </span>
     </div>
   )
