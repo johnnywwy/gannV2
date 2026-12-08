@@ -1759,6 +1759,9 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     } catch {
       // ignore storage errors
     }
+    window.dispatchEvent(
+      new CustomEvent("gann:kline-theme-change", { detail: chartThemeMode }),
+    );
     const chart = chartRef.current;
     if (!chart) return;
     chart.setStyles(getChartStyles(chartThemeMode, version));
@@ -1819,7 +1822,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     >
       <main
         style={{ colorScheme: isDark ? "dark" : "light" }}
-        className={`fixed inset-0 h-dvh w-screen overflow-hidden pb-[76px] md:pb-[82px] ${
+        className={`fixed inset-0 h-dvh w-screen overflow-hidden pb-[calc(51px+env(safe-area-inset-bottom))] ${
           isDark ? "bg-[#0b0e14] text-[#e5eaf3]" : "bg-[#f3f5f9] text-[#0f172a]"
         }`}
       >
@@ -1972,13 +1975,12 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
 
             {/* Futu-style bottom quick indicator switcher bar */}
             <footer
-              className={`flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t px-2.5 text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+              className={`flex h-8 shrink-0 items-center gap-2.5 overflow-x-auto border-t px-3 text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
                 isDark
-                  ? "border-[#222a3a] bg-[#12161f]"
-                  : "border-slate-200 bg-slate-50"
+                  ? "border-[#1c2333] bg-[#0e121a]"
+                  : "border-slate-200 bg-white"
               }`}
             >
-              <span className="mr-1 shrink-0 text-[#64748b]">主图</span>
               {mainIndicators.map((name) => {
                 const active = mainIndicator === name;
                 return (
@@ -1986,12 +1988,14 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                     key={`main-${name}`}
                     type="button"
                     onClick={() => setMainIndicator(name)}
-                    className={`shrink-0 rounded px-2 py-0.5 font-medium transition ${
+                    className={`shrink-0 py-0.5 font-medium transition ${
                       active
-                        ? "bg-[#2f6bff]/20 text-[#2f6bff]"
+                        ? isDark
+                          ? "text-[#ff7a1a]"
+                          : "text-[#2f6bff]"
                         : isDark
-                          ? "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
-                          : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                          ? "text-[#7c889e] hover:text-[#e5eaf3]"
+                          : "text-slate-500 hover:text-slate-900"
                     }`}
                   >
                     {name}
@@ -1999,11 +2003,10 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                 );
               })}
               <span
-                className={`mx-1.5 h-3 w-px shrink-0 ${
+                className={`h-3 w-px shrink-0 ${
                   isDark ? "bg-[#222a3a]" : "bg-slate-200"
                 }`}
               />
-              <span className="mr-1 shrink-0 text-[#64748b]">副图</span>
               {paneIndicators.map((name) => {
                 const active = selectedPaneIndicators.includes(name);
                 return (
@@ -2011,12 +2014,14 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                     key={`pane-${name}`}
                     type="button"
                     onClick={() => togglePaneIndicator(name)}
-                    className={`shrink-0 rounded px-2 py-0.5 font-medium transition ${
+                    className={`shrink-0 py-0.5 font-medium transition ${
                       active
-                        ? "bg-[#ff6a00]/20 text-[#ea580c]"
+                        ? isDark
+                          ? "text-[#ff7a1a]"
+                          : "text-[#ea580c]"
                         : isDark
-                          ? "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
-                          : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                          ? "text-[#7c889e] hover:text-[#e5eaf3]"
+                          : "text-slate-500 hover:text-slate-900"
                     }`}
                   >
                     {name}
@@ -2328,8 +2333,8 @@ function TopToolbar({
           </button>
 
           {latestQuote && (
-            <div className={`ml-1 flex items-baseline gap-1.5 font-mono tabular-nums ${quoteColor}`}>
-              <span className="text-[15px] font-bold">
+            <div className={`ml-2 flex shrink-0 items-baseline gap-1.5 font-mono tabular-nums ${quoteColor}`}>
+              <span className="text-[14px] font-bold sm:text-[15px]">
                 {latestQuote.close >= 100
                   ? latestQuote.close.toFixed(2)
                   : latestQuote.close.toFixed(3)}
@@ -2338,7 +2343,7 @@ function TopToolbar({
                 {isUp ? "+" : ""}
                 {latestQuote.change.toFixed(2)}
               </span>
-              <span className="text-xs font-medium">
+              <span className="text-[11px] font-medium sm:text-xs">
                 {isUp ? "+" : ""}
                 {latestQuote.changePct.toFixed(2)}%
               </span>

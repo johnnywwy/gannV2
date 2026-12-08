@@ -118,6 +118,75 @@ function AnimatedRoutes() {
 function BottomMenu() {
   const location = useLocation()
   const navigate = useNavigate()
+  const isKlinePage = location.pathname.startsWith('/kline')
+  const [klineTheme, setKlineTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return window.localStorage.getItem('gann_v2_kline_theme_v1') === 'light' ? 'light' : 'dark'
+    } catch {
+      return 'dark'
+    }
+  })
+
+  useEffect(() => {
+    const syncTheme = (event?: Event) => {
+      const detail = (event as CustomEvent<'dark' | 'light'> | undefined)?.detail
+      if (detail === 'dark' || detail === 'light') {
+        setKlineTheme(detail)
+        return
+      }
+      try {
+        setKlineTheme(window.localStorage.getItem('gann_v2_kline_theme_v1') === 'light' ? 'light' : 'dark')
+      } catch {
+        setKlineTheme('dark')
+      }
+    }
+    window.addEventListener('gann:kline-theme-change', syncTheme)
+    window.addEventListener('storage', syncTheme)
+    return () => {
+      window.removeEventListener('gann:kline-theme-change', syncTheme)
+      window.removeEventListener('storage', syncTheme)
+    }
+  }, [])
+
+  if (isKlinePage) {
+    const isDark = klineTheme === 'dark'
+    return (
+      <nav
+        aria-label="主导航"
+        className={`fixed inset-x-0 bottom-0 z-50 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${
+          isDark
+            ? 'border-[#1f2838] bg-[#12161f]/95'
+            : 'border-slate-200 bg-white/95'
+        }`}
+      >
+        <div className="mx-auto grid h-[50px] max-w-xl grid-cols-5">
+          {menuItems.map((item) => {
+            const active = location.pathname === item.path
+            return (
+              <button
+                key={item.path}
+                type="button"
+                onClick={() => navigate(item.path)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active
+                    ? isDark
+                      ? 'text-[#ff7a1a]'
+                      : 'text-[#2f6bff]'
+                    : isDark
+                      ? 'text-[#7c889e] hover:text-[#e5eaf3]'
+                      : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Icon icon={item.icon} className="block size-[18px] shrink-0" aria-hidden="true" />
+                <span className="text-[10px] font-medium leading-none">{item.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </nav>
+    )
+  }
 
   return (
     <nav aria-label="主导航" className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[min(312px,calc(100%-2rem))] -translate-x-1/2">
