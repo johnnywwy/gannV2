@@ -44,8 +44,15 @@ export default function SquareNineWebPage() {
   const [autoFit, setAutoFit] = useState(true)
   const [manualCellSize, setManualCellSize] = useState(28)
   const [viewport, setViewport] = useState({ width: 0, height: 0 })
+  const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'))
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const sync = () => setIsDark(document.documentElement.classList.contains('dark'))
+    window.addEventListener('gann:kline-theme-change', sync)
+    return () => window.removeEventListener('gann:kline-theme-change', sync)
+  }, [])
 
   const loop = isMobile ? mobileLoop : desktopLoop
   const setLoop = isMobile ? setMobileLoop : setDesktopLoop
@@ -107,10 +114,11 @@ export default function SquareNineWebPage() {
       cellSize,
       selectedValue: effectiveSelectedValue,
       trend,
+      isDark,
       mainLine: trendResult?.mainLine ?? [],
       crossLine: trendResult?.crossLine ?? [],
     })
-  }, [cellSize, effectiveSelectedValue, matrix, trend, trendResult])
+  }, [cellSize, effectiveSelectedValue, isDark, matrix, trend, trendResult])
 
   const locate = useCallback(() => {
     const value = clamp(Math.round(searchValue || 1), 1, maxValue)
@@ -137,23 +145,31 @@ export default function SquareNineWebPage() {
           <span className="text-sm font-medium text-foreground">趋势方向</span>
           <span className="text-xs text-muted">影响验证线方向</span>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            variant={trend === 'up' ? 'ghost' : 'secondary'}
-            onPress={() => setTrend('up')}
-            className={`min-h-11 ${trend === 'up' ? 'bg-danger text-white hover:bg-danger' : ''}`}
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-surface-secondary p-1">
+          <button
+            type="button"
+            onClick={() => setTrend('up')}
+            className={`flex h-9 items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition ${
+              trend === 'up'
+                ? 'bg-[#f23645] text-white shadow-sm'
+                : 'text-muted hover:text-foreground'
+            }`}
           >
             <Icon icon="gravity-ui:arrow-up" aria-hidden="true" />
             上升
-          </Button>
-          <Button
-            variant={trend === 'down' ? 'ghost' : 'secondary'}
-            onPress={() => setTrend('down')}
-            className={`min-h-11 ${trend === 'down' ? 'bg-success text-white hover:bg-success' : ''}`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTrend('down')}
+            className={`flex h-9 items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition ${
+              trend === 'down'
+                ? 'bg-[#00b87c] text-white shadow-sm'
+                : 'text-muted hover:text-foreground'
+            }`}
           >
             <Icon icon="gravity-ui:arrow-down" aria-hidden="true" />
             下降
-          </Button>
+          </button>
         </div>
       </section>
 
@@ -162,26 +178,27 @@ export default function SquareNineWebPage() {
           <span className="text-sm font-medium text-foreground">图表行列</span>
           <Pill>{size} × {size}</Pill>
         </div>
-        <div className={`grid gap-2 ${isMobile ? 'grid-cols-3' : 'grid-cols-3'}`}>
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface-secondary p-1">
           {presets.map((preset) => {
             const dimension = preset * 2 + 1
+            const active = loop === preset
             return (
-              <Button
+              <button
                 key={preset}
-                size="sm"
-                variant={loop === preset ? 'primary' : 'secondary'}
-                onPress={() => setLoop(preset)}
+                type="button"
+                onClick={() => setLoop(preset)}
                 aria-label={`设置为 ${dimension} 乘 ${dimension} 行列`}
-                className="min-h-11"
+                className={`h-8 rounded-md text-xs font-semibold transition ${
+                  active
+                    ? 'bg-[#2f6bff] text-white shadow-sm'
+                    : 'text-muted hover:text-foreground'
+                }`}
               >
                 {dimension}×{dimension}
-              </Button>
+              </button>
             )
           })}
         </div>
-        <p className="text-xs leading-5 text-muted">
-          {isMobile ? '手机端限制为紧凑档位，减少纵向滚动与误触。' : '桌面端保留高密度档位，适合大屏观察延伸关系。'}
-        </p>
       </section>
 
       <section className="grid gap-2">
@@ -201,18 +218,30 @@ export default function SquareNineWebPage() {
             <NumberField.IncrementButton />
           </NumberField.Group>
         </NumberField>
-        <Button variant="primary" onPress={locate} fullWidth className="min-h-11">
+        <button
+          type="button"
+          onClick={locate}
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#2f6bff] text-xs font-semibold text-white transition hover:bg-[#2558d6]"
+        >
           <Icon icon="gravity-ui:magnifier" aria-hidden="true" />
           定位到九方图
-        </Button>
+        </button>
       </section>
 
-      <section className="grid gap-3">
+      <section className="grid gap-2.5">
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm font-medium text-foreground">格子尺寸</span>
-          <Button size="sm" variant={autoFit ? 'primary' : 'secondary'} onPress={() => setAutoFit(!autoFit)}>
+          <button
+            type="button"
+            onClick={() => setAutoFit(!autoFit)}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+              autoFit
+                ? 'bg-[#2f6bff] text-white'
+                : 'bg-surface-secondary text-muted hover:text-foreground'
+            }`}
+          >
             自动适配
-          </Button>
+          </button>
         </div>
         <Slider
           aria-label="格子尺寸"
@@ -393,8 +422,8 @@ export default function SquareNineWebPage() {
   }
 
   return (
-    <main className="min-h-dvh bg-background px-3 pb-28 pt-3 text-foreground sm:px-5 sm:pt-5 lg:h-dvh lg:overflow-hidden lg:px-6 lg:pb-6">
-      <div className="mx-auto grid h-full max-w-[1680px] gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+    <main className="min-h-dvh bg-background px-3 pb-20 pt-3 text-foreground sm:px-5 sm:pt-4 lg:h-dvh lg:overflow-hidden lg:px-5 lg:pb-[64px]">
+      <div className="mx-auto grid h-full max-w-[1680px] gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
         <Card className="min-h-[58dvh] overflow-hidden lg:min-h-0">
           <Card.Header className="flex-row items-start justify-between gap-4 border-b border-separator">
             <div>
@@ -499,11 +528,12 @@ function drawSquareNine(
     cellSize: number
     selectedValue: number
     trend: Trend
+    isDark: boolean
     mainLine: MatrixPoint[]
     crossLine: MatrixPoint[]
   },
 ) {
-  const { cellSize, selectedValue, trend, mainLine, crossLine } = options
+  const { cellSize, selectedValue, trend, isDark, mainLine, crossLine } = options
   const size = matrix.length
   const cssSize = size * cellSize
   const ratio = window.devicePixelRatio || 1
@@ -515,12 +545,28 @@ function drawSquareNine(
   if (!context) return
   context.setTransform(ratio, 0, 0, ratio, 0, 0)
 
-  const background = '#ffffff'
-  const foreground = '#0f172a'
-  const separator = '#d9d9d9'
-  const selectedFill = trend === 'down' ? '#ffccc7' : '#52c41a'
-  const highlightFill = trend === 'down' ? '#52c41a' : '#ffccc7'
-  const highlightText = trend === 'down' ? '#ffffff' : '#a8071a'
+  const background = isDark ? '#10151f' : '#ffffff'
+  const bandEven = isDark ? '#10151f' : '#ffffff'
+  const bandOdd = isDark ? '#161e2e' : '#eef4ff'
+  const foreground = isDark ? '#cbd5e1' : '#0f172a'
+  const separator = isDark ? '#212b3d' : '#d9d9d9'
+  const selectedFill = trend === 'down' ? '#f23645' : '#00b87c'
+  const highlightFill =
+    trend === 'down'
+      ? isDark
+        ? 'rgba(0, 184, 124, 0.34)'
+        : '#52c41a'
+      : isDark
+        ? 'rgba(242, 54, 69, 0.34)'
+        : '#ffccc7'
+  const highlightText =
+    trend === 'down'
+      ? isDark
+        ? '#6ee7b7'
+        : '#ffffff'
+      : isDark
+        ? '#ff9aa2'
+        : '#a8071a'
 
   const mainKeys = new Set(mainLine.map((point) => `${point.r}:${point.c}`))
   const crossKeys = new Set(crossLine.map((point) => `${point.r}:${point.c}`))
@@ -541,7 +587,7 @@ function drawSquareNine(
       const isTrendHit = mainKeys.has(key) || crossKeys.has(key)
       const center = Math.floor(size / 2)
       const ringBand = Math.max(Math.abs(row - center), Math.abs(col - center))
-      context.fillStyle = ringBand % 2 === 0 ? '#ffffff' : '#eef4ff'
+      context.fillStyle = ringBand % 2 === 0 ? bandEven : bandOdd
       if (isTrendHit) context.fillStyle = highlightFill
       if (selected) context.fillStyle = selectedFill
       context.fillRect(x, y, cellSize, cellSize)

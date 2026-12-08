@@ -593,27 +593,52 @@ export default function IntradaySignalPage() {
           )}
         </Card>
 
-        <Card size="small" title={`4. 最近日内提醒记录（${status?.recentAlerts?.length ?? 0} 条）`}>
-          {status?.recentAlerts?.length ? (
-            <div className="space-y-2">
-              {status.recentAlerts.map(alert => (
-                <div
-                  key={alert.id}
-                  onClick={() => openKline(alert.symbol)}
-                  className="cursor-pointer rounded-lg border border-separator/60 px-3 py-2 transition hover:border-accent"
-                >
-                  <div className="flex items-center justify-between gap-2 text-sm font-medium text-foreground">
-                    <span>{alert.title}</span>
-                    <span className="text-xs font-normal text-muted">{formatTime(alert.sentAt)}</span>
-                  </div>
-                  <div className="mt-0.5 text-xs text-muted">{alert.body}</div>
+        {(() => {
+          const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
+          const todayAlerts = (status?.recentAlerts ?? []).filter(alert => {
+            if (!alert.sentAt) return true
+            const alertDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date(alert.sentAt))
+            return alertDay === todayKey
+          })
+          return (
+            <Card size="small" title={`4. 今日日内提醒记录（${todayAlerts.length} 条）`}>
+              {todayAlerts.length ? (
+                <div className="space-y-2">
+                  {todayAlerts.map(alert => {
+                    const isLmacd = alert.type.startsWith('lmacd_')
+                    const isNtp = alert.type.startsWith('ntp_')
+                    const sourceTag = isLmacd ? (
+                      <Tag color={alert.type === 'lmacd_bottom_buy' ? 'green' : 'red'}>LMACD</Tag>
+                    ) : isNtp ? (
+                      <Tag color="orange">NTP</Tag>
+                    ) : (
+                      <Tag>提醒</Tag>
+                    )
+                    return (
+                      <div
+                        key={alert.id}
+                        onClick={() => openKline(alert.symbol)}
+                        className="cursor-pointer rounded-lg border border-separator/60 px-3 py-2 transition hover:border-accent"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-sm font-medium text-foreground">
+                          <span className="flex items-center gap-1.5">
+                            {sourceTag}
+                            <Tag>{PERIOD_LABEL_MAP[alert.period] || alert.period}</Tag>
+                            <span>{alert.title}</span>
+                          </span>
+                          <span className="text-xs font-normal text-muted">{formatTime(alert.sentAt)}</span>
+                        </div>
+                        <div className="mt-1 text-xs text-muted">{alert.body}</div>
+                      </div>
+                    )
+                  })}
                 </div>
-              ))}
-            </div>
-          ) : (
-            <Empty description="暂无触发记录，出现收线确认信号后会显示在这里" />
-          )}
-        </Card>
+              ) : (
+                <Empty description="今日暂无触发记录，出现收线确认信号后会显示在这里" />
+              )}
+            </Card>
+          )
+        })()}
       </Space>
     </div>
   )
