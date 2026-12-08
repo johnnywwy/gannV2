@@ -834,7 +834,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   const [periodValue, setPeriodValue] = useState("1d");
   const [mainIndicator, setMainIndicator] = useState("MA");
   const [selectedPaneIndicators, setSelectedPaneIndicators] =
-    useState<string[]>(version === 2 ? ['LMACD', 'RSI', 'VOL', NTP_INDICATOR] : defaultPaneIndicators);
+    useState<string[]>(['VOL', 'LMACD', NTP_INDICATOR]);
   const [drawingTool, setDrawingTool] = useState<string | null>(null);
   const [zoomEnabled, setZoomEnabled] = useState(true);
   const [scrollEnabled, setScrollEnabled] = useState(true);
@@ -1381,8 +1381,8 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
       .forEach((name) => {
         chart.createIndicator(name, false, {
           id: version === 2 && name !== 'LMACD' ? `v2_${name}` : INDICATOR_PANE_ID,
-          height: version === 2 ? Math.round((chartHostRef.current?.clientWidth ?? 393) * (name === 'VOL' ? 0.14 : 0.22)) : 116,
-          minHeight: version === 2 ? 40 : 80,
+          height: name === 'VOL' ? 84 : 124,
+          minHeight: 56,
         });
       });
     if (version === 2) chart.setPaneOptions({ id: 'candle_pane', minHeight: 220 });
@@ -1563,7 +1563,10 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
         },
       }}
     >
-      <main className="h-screen overflow-hidden bg-[#0b0e14] pb-[76px] text-[#e5eaf3] md:pb-[82px]">
+      <main
+        style={{ colorScheme: "dark" }}
+        className="h-screen overflow-hidden bg-[#0b0e14] pb-[76px] text-[#e5eaf3] md:pb-[82px]"
+      >
         {contextHolder}
         <section className="flex h-full min-h-0 gap-0 bg-[#0b0e14] md:gap-2 md:p-2">
           {/* Desktop & iPad: docked Futu-style left watchlist */}
@@ -1682,7 +1685,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
             </div>
 
             {/* Futu-style bottom quick indicator switcher bar */}
-            <footer className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t border-[#222a3a] bg-[#12161f] px-2.5 text-[11px]">
+            <footer className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t border-[#222a3a] bg-[#12161f] px-2.5 text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <span className="mr-1 shrink-0 text-[#64748b]">主图</span>
               {mainIndicators.map((name) => {
                 const active = mainIndicator === name;
@@ -1979,7 +1982,7 @@ function TopToolbar({
                 {symbol.name}
               </span>
             )}
-            <span className="rounded bg-[#1e2636] px-1.5 py-0.5 text-[10px] font-medium text-[#8b98b0]">
+            <span className="hidden rounded bg-[#1e2636] px-1.5 py-0.5 text-[10px] font-medium text-[#8b98b0] sm:inline-block">
               {symbol.market || "US"}
             </span>
           </button>
@@ -2049,7 +2052,7 @@ function TopToolbar({
       </div>
 
       {/* Row 2: Futu-style Period Strip + Quick Indicators */}
-      <div className="flex h-9 items-center justify-between gap-2 overflow-x-auto px-2.5 md:px-3">
+      <div className="flex h-9 items-center justify-between gap-2 overflow-x-auto px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:px-3">
         <div className="flex shrink-0 items-center gap-0.5">
           {periodOptions.map((item) => {
             const active = periodValue === item.value;
@@ -2221,7 +2224,7 @@ function WatchlistCard({
       )}
 
       {/* Category tabs */}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#1c2333] px-2 py-1.5">
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#1c2333] px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {visibleCategoryOptions.map((option) => {
           const active = option.value === selectedCategory;
           return (
