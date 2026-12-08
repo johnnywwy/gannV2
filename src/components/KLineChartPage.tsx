@@ -170,6 +170,118 @@ type TurningPointHover = TurningPoint & {
 };
 
 type AdjustType = 0 | 1;
+type ChartThemeMode = "dark" | "light";
+
+const CHART_THEME_STORAGE_KEY = "gann_v2_kline_theme_v1";
+let activeChartThemeMode: ChartThemeMode = "dark";
+
+function readStoredChartTheme(): ChartThemeMode {
+  try {
+    return window.localStorage.getItem(CHART_THEME_STORAGE_KEY) === "light"
+      ? "light"
+      : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function getChartStyles(mode: ChartThemeMode, version: 1 | 2) {
+  const isDark = mode === "dark";
+  return {
+    grid: {
+      horizontal: {
+        color: isDark ? "#1a2232" : "#e6edf5",
+        size: 1,
+        style: "solid" as const,
+        dashedValue: [],
+      },
+      vertical: {
+        color: isDark ? "#161d2b" : "#edf2f7",
+        size: 1,
+        style: "solid" as const,
+        dashedValue: [],
+      },
+    },
+    separator: {
+      size: 1,
+      color: isDark ? "#1f2838" : "#e2e8f0",
+      fill: true,
+      activeBackgroundColor: "rgba(47, 107, 255, 0.18)",
+    },
+    xAxis: {
+      axisLine: { color: isDark ? "#1f2838" : "#e2e8f0", size: 1 },
+      tickLine: { color: isDark ? "#1f2838" : "#e2e8f0", size: 1 },
+      tickText: { color: isDark ? "#94a3b8" : "#475569", size: 11 },
+    },
+    yAxis: {
+      axisLine: { color: isDark ? "#1f2838" : "#e2e8f0", size: 1 },
+      tickLine: { color: isDark ? "#1f2838" : "#e2e8f0", size: 1 },
+      tickText: { color: isDark ? "#94a3b8" : "#475569", size: 11 },
+    },
+    candle: {
+      ...(version === 2 ? { tooltip: { showRule: "none" as const } } : {}),
+      bar: {
+        upColor: "#f23645",
+        downColor: isDark ? "#00b87c" : "#089981",
+        noChangeColor: "#64748b",
+        upBorderColor: "#f23645",
+        downBorderColor: isDark ? "#00b87c" : "#089981",
+        noChangeBorderColor: "#64748b",
+        upWickColor: "#f23645",
+        downWickColor: isDark ? "#00b87c" : "#089981",
+        noChangeWickColor: "#64748b",
+      },
+      priceMark: {
+        high: { color: isDark ? "#cbd5e1" : "#334155", textSize: 11 },
+        low: { color: isDark ? "#cbd5e1" : "#334155", textSize: 11 },
+        last: {
+          line: {
+            show: true,
+            style: "dashed" as const,
+            dashedValue: [4, 4],
+            size: 1,
+          },
+          text: { show: true, size: 11, color: "#ffffff", borderRadius: 2 },
+        },
+      },
+    },
+    ...(version === 2
+      ? {
+          indicator: {
+            tooltip: {
+              showRule: "follow_cross" as const,
+              title: {
+                showName: true,
+                showParams: false,
+                color: isDark ? "#cbd5e1" : "#334155",
+                size: 11,
+              },
+            },
+          },
+        }
+      : {}),
+    crosshair: {
+      horizontal: {
+        line: {
+          color: isDark ? "#64748b" : "#94a3b8",
+          size: 1,
+          style: "dashed" as const,
+          dashedValue: [4, 4],
+        },
+        text: { color: "#ffffff", backgroundColor: "#2f6bff", size: 11 },
+      },
+      vertical: {
+        line: {
+          color: isDark ? "#64748b" : "#94a3b8",
+          size: 1,
+          style: "dashed" as const,
+          dashedValue: [4, 4],
+        },
+        text: { color: "#ffffff", backgroundColor: "#2f6bff", size: 11 },
+      },
+    },
+  };
+}
 
 type WatchSymbol = {
   ticker: string;
@@ -588,15 +700,35 @@ const ntpSignalOverlay: OverlayTemplate<NtpSignalData> = {
   needDefaultPointFigure: false,
   needDefaultXAxisFigure: false,
   needDefaultYAxisFigure: false,
-  createPointFigures: ({ overlay, coordinates }) => {
+  createPointFigures: ({ overlay, coordinates, bounding }) => {
     const coordinate = coordinates[0];
+    if (!coordinate || coordinate.x < 0 || coordinate.x > bounding.width) {
+      return [];
+    }
     const data = overlay.extendData as NtpSignalData;
     const isBuy = data.side === "buy";
+    const isDark = activeChartThemeMode === "dark";
     const backgroundColor = isBuy
-      ? "rgba(8, 153, 129, 0.14)"
-      : "rgba(242, 54, 69, 0.14)";
-    const borderColor = isBuy ? "rgba(8, 153, 129, 0.72)" : "rgba(242, 54, 69, 0.72)";
-    const textColor = isBuy ? "#065f46" : "#991b1b";
+      ? isDark
+        ? "rgba(16, 185, 129, 0.24)"
+        : "rgba(8, 153, 129, 0.14)"
+      : isDark
+        ? "rgba(242, 54, 69, 0.24)"
+        : "rgba(242, 54, 69, 0.14)";
+    const borderColor = isBuy
+      ? isDark
+        ? "rgba(52, 211, 153, 0.85)"
+        : "rgba(8, 153, 129, 0.72)"
+      : isDark
+        ? "rgba(255, 107, 120, 0.85)"
+        : "rgba(242, 54, 69, 0.72)";
+    const textColor = isBuy
+      ? isDark
+        ? "#6ee7b7"
+        : "#065f46"
+      : isDark
+        ? "#ff9aa2"
+        : "#991b1b";
     const labelY = coordinate.y + (isBuy ? 38 + data.slot * 24 : -38 - data.slot * 24);
     const arrowBaseY = coordinate.y + (isBuy ? 10 : -10);
     const arrowWingY = coordinate.y + (isBuy ? 18 : -18);
@@ -676,7 +808,11 @@ const lmacdSignalOverlay: OverlayTemplate<LmacdSignalData> = {
   needDefaultYAxisFigure: false,
   createPointFigures: ({ overlay, coordinates, bounding }) => {
     const coordinate = coordinates[0];
+    if (!coordinate || coordinate.x < 0 || coordinate.x > bounding.width) {
+      return [];
+    }
     const data = overlay.extendData as LmacdSignalData;
+    const isDark = activeChartThemeMode === "dark";
     const isBottom =
       data.kind === "bottomBuy" ||
       data.kind === "bullishDivergence" ||
@@ -687,26 +823,26 @@ const lmacdSignalOverlay: OverlayTemplate<LmacdSignalData> = {
       data.kind === "bottomDisappear" || data.kind === "topDisappear";
     const theme = isDisappear
       ? {
-          color: "#166534",
-          backgroundColor: "rgba(34, 197, 94, 0.14)",
-          borderColor: "rgba(34, 197, 94, 0.72)",
+          color: isDark ? "#86efac" : "#166534",
+          backgroundColor: isDark ? "rgba(34, 197, 94, 0.22)" : "rgba(34, 197, 94, 0.14)",
+          borderColor: isDark ? "rgba(74, 222, 128, 0.85)" : "rgba(34, 197, 94, 0.72)",
         }
       : isDivergence
       ? {
-          color: "#6b21a8",
-          backgroundColor: "rgba(147, 51, 234, 0.14)",
-          borderColor: "rgba(147, 51, 234, 0.72)",
+          color: isDark ? "#d8b4fe" : "#6b21a8",
+          backgroundColor: isDark ? "rgba(168, 85, 247, 0.24)" : "rgba(147, 51, 234, 0.14)",
+          borderColor: isDark ? "rgba(192, 132, 252, 0.85)" : "rgba(147, 51, 234, 0.72)",
         }
       : isBottom
         ? {
-            color: "#065f46",
-            backgroundColor: "rgba(8, 153, 129, 0.14)",
-            borderColor: "rgba(8, 153, 129, 0.72)",
+            color: isDark ? "#6ee7b7" : "#065f46",
+            backgroundColor: isDark ? "rgba(16, 185, 129, 0.24)" : "rgba(8, 153, 129, 0.14)",
+            borderColor: isDark ? "rgba(52, 211, 153, 0.85)" : "rgba(8, 153, 129, 0.72)",
           }
         : {
-            color: "#991b1b",
-            backgroundColor: "rgba(242, 54, 69, 0.14)",
-            borderColor: "rgba(242, 54, 69, 0.72)",
+            color: isDark ? "#ff9aa2" : "#991b1b",
+            backgroundColor: isDark ? "rgba(242, 54, 69, 0.24)" : "rgba(242, 54, 69, 0.14)",
+            borderColor: isDark ? "rgba(255, 107, 120, 0.85)" : "rgba(242, 54, 69, 0.72)",
           };
     const labelY = Math.max(12, Math.min(bounding.height - 12,
       coordinate.y + (isBottom ? 16 + data.slot * 16 : -16 - data.slot * 16)));
@@ -842,6 +978,11 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(false);
   const [watchlistCollapsed, setWatchlistCollapsed] = useState(false);
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
+  const [chartThemeMode, setChartThemeMode] = useState<ChartThemeMode>(() => {
+    const initial = readStoredChartTheme();
+    activeChartThemeMode = initial;
+    return initial;
+  });
   const [latestBarQuote, setLatestBarQuote] = useState<{
     close: number;
     change: number;
@@ -1034,93 +1175,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
         },
         { type: "xAxis" },
       ],
-      styles: {
-        grid: {
-          horizontal: {
-            color: "#1a2232",
-            size: 1,
-            style: "solid",
-            dashedValue: [],
-          },
-          vertical: {
-            color: "#161d2b",
-            size: 1,
-            style: "solid",
-            dashedValue: [],
-          },
-        },
-        separator: {
-          size: 1,
-          color: "#1f2838",
-          fill: true,
-          activeBackgroundColor: "rgba(47, 107, 255, 0.18)",
-        },
-        xAxis: {
-          axisLine: { color: "#1f2838", size: 1 },
-          tickLine: { color: "#1f2838", size: 1 },
-          tickText: { color: "#7f8da6", size: 11 },
-        },
-        yAxis: {
-          axisLine: { color: "#1f2838", size: 1 },
-          tickLine: { color: "#1f2838", size: 1 },
-          tickText: { color: "#7f8da6", size: 11 },
-        },
-        candle: {
-          ...(version === 2 ? { tooltip: { showRule: 'none' as const } } : {}),
-          bar: {
-            upColor: "#f23645",
-            downColor: "#00b87c",
-            noChangeColor: "#64748b",
-            upBorderColor: "#f23645",
-            downBorderColor: "#00b87c",
-            noChangeBorderColor: "#64748b",
-            upWickColor: "#f23645",
-            downWickColor: "#00b87c",
-            noChangeWickColor: "#64748b",
-          },
-          priceMark: {
-            high: { color: "#9aa8c0", textSize: 11 },
-            low: { color: "#9aa8c0", textSize: 11 },
-            last: {
-              line: {
-                show: true,
-                style: "dashed",
-                dashedValue: [4, 4],
-                size: 1,
-              },
-              text: { show: true, size: 11, color: "#ffffff", borderRadius: 2 },
-            },
-          },
-        },
-        ...(version === 2 ? {
-          indicator: {
-            tooltip: {
-              showRule: 'follow_cross' as const,
-              title: { showName: true, showParams: false, color: "#94a3b8", size: 11 },
-            },
-          },
-        } : {}),
-        crosshair: {
-          horizontal: {
-            line: {
-              color: "#475569",
-              size: 1,
-              style: "dashed",
-              dashedValue: [4, 4],
-            },
-            text: { color: "#f8fafc", backgroundColor: "#2f6bff", size: 11 },
-          },
-          vertical: {
-            line: {
-              color: "#475569",
-              size: 1,
-              style: "dashed",
-              dashedValue: [4, 4],
-            },
-            text: { color: "#f8fafc", backgroundColor: "#2f6bff", size: 11 },
-          },
-        },
-      },
+      styles: getChartStyles(activeChartThemeMode, version),
     });
 
     if (!chart) return;
@@ -1543,32 +1598,71 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     setSelectedTurningPoint(null);
   };
 
+  useEffect(() => {
+    activeChartThemeMode = chartThemeMode;
+    try {
+      window.localStorage.setItem(CHART_THEME_STORAGE_KEY, chartThemeMode);
+    } catch {
+      // ignore storage errors
+    }
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.setStyles(getChartStyles(chartThemeMode, version));
+    renderNtpSignalOverlays(
+      chart,
+      marketBarsRef.current,
+      paneIndicatorsRef.current.includes(NTP_INDICATOR),
+    );
+    renderLmacdSignalOverlays(
+      chart,
+      marketBarsRef.current,
+      paneIndicatorsRef.current.includes("LMACD"),
+    );
+  }, [chartThemeMode, version]);
+
   const togglePaneIndicator = (name: string) => {
     setSelectedPaneIndicators((prev) =>
       prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name],
     );
   };
 
+  const isDark = chartThemeMode === "dark";
+
   return (
     <ConfigProvider
       theme={{
-        algorithm: theme.darkAlgorithm,
-        token: {
-          colorBgContainer: "#12161f",
-          colorBgElevated: "#1b2230",
-          colorBorder: "#222a3a",
-          colorPrimary: "#2f6bff",
-          colorText: "#e5eaf3",
-          colorTextSecondary: "#7c889e",
-        },
+        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        token: isDark
+          ? {
+              colorBgContainer: "#12161f",
+              colorBgElevated: "#1b2230",
+              colorBorder: "#222a3a",
+              colorPrimary: "#2f6bff",
+              colorText: "#e5eaf3",
+              colorTextSecondary: "#8b98b0",
+            }
+          : {
+              colorBgContainer: "#ffffff",
+              colorBgElevated: "#ffffff",
+              colorBorder: "#e2e8f0",
+              colorPrimary: "#2f6bff",
+              colorText: "#0f172a",
+              colorTextSecondary: "#64748b",
+            },
       }}
     >
       <main
-        style={{ colorScheme: "dark" }}
-        className="h-screen overflow-hidden bg-[#0b0e14] pb-[76px] text-[#e5eaf3] md:pb-[82px]"
+        style={{ colorScheme: isDark ? "dark" : "light" }}
+        className={`fixed inset-0 h-dvh w-screen overflow-hidden pb-[76px] md:pb-[82px] ${
+          isDark ? "bg-[#0b0e14] text-[#e5eaf3]" : "bg-[#f3f5f9] text-[#0f172a]"
+        }`}
       >
         {contextHolder}
-        <section className="flex h-full min-h-0 gap-0 bg-[#0b0e14] md:gap-2 md:p-2">
+        <section
+          className={`flex h-full min-h-0 gap-0 md:gap-2 md:p-2 ${
+            isDark ? "bg-[#0b0e14]" : "bg-[#f3f5f9]"
+          }`}
+        >
           {/* Desktop & iPad: docked Futu-style left watchlist */}
           <div className="hidden h-full min-h-0 md:flex">
             <WatchlistCard
@@ -1577,6 +1671,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               loading={watchlistLoading}
               error={watchlistError}
               collapsed={watchlistCollapsed}
+              isDark={isDark}
               onCollapsedChange={setWatchlistCollapsed}
               onOpenSearch={handleOpenSecuritySearch}
               onSelect={setActiveSymbol}
@@ -1591,8 +1686,11 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
             onClose={() => setMobileWatchlistOpen(false)}
             width="86%"
             styles={{
-              body: { padding: 8, background: "#12161f" },
-              header: { background: "#12161f", borderBottom: "1px solid #222a3a" },
+              body: { padding: 8, background: isDark ? "#12161f" : "#ffffff" },
+              header: {
+                background: isDark ? "#12161f" : "#ffffff",
+                borderBottom: isDark ? "1px solid #222a3a" : "1px solid #e2e8f0",
+              },
             }}
           >
             <WatchlistCard
@@ -1602,6 +1700,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               error={watchlistError}
               collapsed={false}
               mobileDrawer
+              isDark={isDark}
               onCollapsedChange={setWatchlistCollapsed}
               onOpenSearch={() => {
                 setMobileWatchlistOpen(false);
@@ -1614,7 +1713,13 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
             />
           </Drawer>
 
-          <section className="flex min-w-0 flex-1 flex-col overflow-hidden border-[#222a3a] bg-[#0e121a] md:rounded-lg md:border">
+          <section
+            className={`flex min-w-0 flex-1 flex-col overflow-hidden md:rounded-lg md:border ${
+              isDark
+                ? "border-[#222a3a] bg-[#0e121a]"
+                : "border-slate-200 bg-white"
+            }`}
+          >
             <TopToolbar
               symbol={activeSymbol}
               latestQuote={latestBarQuote}
@@ -1630,6 +1735,8 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               turningThreshold={turningThreshold}
               showMainProjection={showMainProjection}
               showCrossProjection={showCrossProjection}
+              chartThemeMode={chartThemeMode}
+              onChartThemeModeChange={setChartThemeMode}
               onPeriodChange={setPeriodValue}
               onMainIndicatorChange={setMainIndicator}
               onPaneIndicatorsChange={setSelectedPaneIndicators}
@@ -1656,12 +1763,13 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                 <LeftToolbar
                   visible={showTools}
                   activeTool={drawingTool}
+                  isDark={isDark}
                   onToolSelect={createOverlay}
                   onClear={clearOverlays}
                 />
               </div>
               <div
-                className="relative min-w-0 flex-1 bg-[#0e121a]"
+                className={`relative min-w-0 flex-1 ${isDark ? "bg-[#0e121a]" : "bg-white"}`}
                 onClick={handleChartClick}
                 onTouchStart={handleChartTouch}
                 onTouchMove={handleChartTouch}
@@ -1675,8 +1783,18 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                   />
                 )}
                 {loadingCount > 0 && (
-                  <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-[#0b0e14]/45 backdrop-blur-[1px]">
-                    <div className="rounded-lg border border-[#222a3a] bg-[#12161f]/95 px-4 py-3 shadow-xl">
+                  <div
+                    className={`pointer-events-none absolute inset-0 z-10 grid place-items-center backdrop-blur-[1px] ${
+                      isDark ? "bg-[#0b0e14]/45" : "bg-white/45"
+                    }`}
+                  >
+                    <div
+                      className={`rounded-lg border px-4 py-3 shadow-xl ${
+                        isDark
+                          ? "border-[#222a3a] bg-[#12161f]/95"
+                          : "border-slate-200 bg-white/95"
+                      }`}
+                    >
                       <Spin tip={loadingText} />
                     </div>
                   </div>
@@ -1685,7 +1803,13 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
             </div>
 
             {/* Futu-style bottom quick indicator switcher bar */}
-            <footer className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t border-[#222a3a] bg-[#12161f] px-2.5 text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <footer
+              className={`flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-t px-2.5 text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+                isDark
+                  ? "border-[#222a3a] bg-[#12161f]"
+                  : "border-slate-200 bg-slate-50"
+              }`}
+            >
               <span className="mr-1 shrink-0 text-[#64748b]">主图</span>
               {mainIndicators.map((name) => {
                 const active = mainIndicator === name;
@@ -1696,15 +1820,21 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                     onClick={() => setMainIndicator(name)}
                     className={`shrink-0 rounded px-2 py-0.5 font-medium transition ${
                       active
-                        ? "bg-[#2f6bff]/20 text-[#6ea0ff]"
-                        : "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                        ? "bg-[#2f6bff]/20 text-[#2f6bff]"
+                        : isDark
+                          ? "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                          : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
                     }`}
                   >
                     {name}
                   </button>
                 );
               })}
-              <span className="mx-1.5 h-3 w-px shrink-0 bg-[#222a3a]" />
+              <span
+                className={`mx-1.5 h-3 w-px shrink-0 ${
+                  isDark ? "bg-[#222a3a]" : "bg-slate-200"
+                }`}
+              />
               <span className="mr-1 shrink-0 text-[#64748b]">副图</span>
               {paneIndicators.map((name) => {
                 const active = selectedPaneIndicators.includes(name);
@@ -1715,8 +1845,10 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
                     onClick={() => togglePaneIndicator(name)}
                     className={`shrink-0 rounded px-2 py-0.5 font-medium transition ${
                       active
-                        ? "bg-[#ff6a00]/20 text-[#ff944d]"
-                        : "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                        ? "bg-[#ff6a00]/20 text-[#ea580c]"
+                        : isDark
+                          ? "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                          : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
                     }`}
                   >
                     {name}
@@ -1818,6 +1950,8 @@ function TopToolbar({
   turningThreshold,
   showMainProjection,
   showCrossProjection,
+  chartThemeMode,
+  onChartThemeModeChange,
   onPeriodChange,
   onMainIndicatorChange,
   onPaneIndicatorsChange,
@@ -1851,6 +1985,8 @@ function TopToolbar({
   turningThreshold: number;
   showMainProjection: boolean;
   showCrossProjection: boolean;
+  chartThemeMode: ChartThemeMode;
+  onChartThemeModeChange: (mode: ChartThemeMode) => void;
   onPeriodChange: (value: string) => void;
   onMainIndicatorChange: (value: string) => void;
   onPaneIndicatorsChange: (value: string[]) => void;
@@ -1870,9 +2006,10 @@ function TopToolbar({
   onRemoveSymbol: () => void;
   onOpenMobileWatchlist: () => void;
 }) {
+  const isDark = chartThemeMode === "dark";
   const shortTicker = symbol.ticker.replace(/\.(US|SH|SZ|HK)$/i, "");
   const isUp = (latestQuote?.change ?? 0) >= 0;
-  const quoteColor = isUp ? "text-[#f23645]" : "text-[#00b87c]";
+  const quoteColor = isUp ? "text-[#f23645]" : isDark ? "text-[#00b87c]" : "text-[#089981]";
   const settings = (
     <Space direction="vertical" size={12}>
       <SettingRow label="缩放">
@@ -1957,14 +2094,24 @@ function TopToolbar({
   );
 
   return (
-    <header className="shrink-0 border-b border-[#222a3a] bg-[#12161f]">
+    <header
+      className={`shrink-0 border-b ${
+        isDark
+          ? "border-[#222a3a] bg-[#12161f]"
+          : "border-slate-200 bg-white"
+      }`}
+    >
       {/* Row 1: Futu-style Quote Header Bar */}
-      <div className="flex h-11 items-center justify-between gap-2 border-b border-[#1c2333] px-2.5 md:px-3">
+      <div
+        className={`flex h-11 items-center justify-between gap-2 border-b px-2.5 md:px-3 ${
+          isDark ? "border-[#1c2333]" : "border-slate-100"
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <Button
             size="small"
             type="text"
-            className="md:!hidden !text-[#cbd5e1]"
+            className={`md:!hidden ${isDark ? "!text-[#cbd5e1]" : "!text-slate-700"}`}
             icon={<UnorderedListOutlined />}
             onClick={onOpenMobileWatchlist}
           />
@@ -1974,15 +2121,29 @@ function TopToolbar({
             className="flex min-w-0 items-baseline gap-2 text-left md:cursor-default"
           >
             <StockOutlined className="hidden text-[#2f6bff] md:inline" />
-            <span className="text-[15px] font-bold tracking-wide text-[#f1f5f9]">
+            <span
+              className={`text-[15px] font-bold tracking-wide ${
+                isDark ? "text-[#f1f5f9]" : "text-slate-900"
+              }`}
+            >
               {shortTicker}
             </span>
             {symbol.name && symbol.name !== symbol.ticker && (
-              <span className="hidden max-w-[160px] truncate text-xs text-[#8b98b0] sm:inline">
+              <span
+                className={`hidden max-w-[160px] truncate text-xs sm:inline ${
+                  isDark ? "text-[#8b98b0]" : "text-slate-500"
+                }`}
+              >
                 {symbol.name}
               </span>
             )}
-            <span className="hidden rounded bg-[#1e2636] px-1.5 py-0.5 text-[10px] font-medium text-[#8b98b0] sm:inline-block">
+            <span
+              className={`hidden rounded px-1.5 py-0.5 text-[10px] font-medium sm:inline-block ${
+                isDark
+                  ? "bg-[#1e2636] text-[#8b98b0]"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+            >
               {symbol.market || "US"}
             </span>
           </button>
@@ -2007,17 +2168,35 @@ function TopToolbar({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChartThemeModeChange(isDark ? "light" : "dark")}
+            className={`rounded px-2 py-1 text-[11px] font-medium transition ${
+              isDark
+                ? "bg-[#1b2230] text-[#cbd5e1] hover:bg-[#242e42]"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+            }`}
+          >
+            {isDark ? "白色" : "暗黑"}
+          </button>
+
           <Select
             size="small"
             value={adjustType}
-            className="w-[78px]"
+            className="w-[74px]"
             variant="filled"
             options={adjustOptions}
             onChange={onAdjustTypeChange}
           />
 
-          <div className="hidden items-center gap-1.5 rounded bg-[#181f2c] px-2 py-0.5 lg:flex">
-            <span className="text-[11px] text-[#8b98b0]">实时</span>
+          <div
+            className={`hidden items-center gap-1.5 rounded px-2 py-0.5 lg:flex ${
+              isDark ? "bg-[#181f2c]" : "bg-slate-100"
+            }`}
+          >
+            <span className={`text-[11px] ${isDark ? "text-[#8b98b0]" : "text-slate-600"}`}>
+              实时
+            </span>
             <Switch
               size="small"
               checked={autoRefreshEnabled}
@@ -2029,7 +2208,7 @@ function TopToolbar({
             <Button
               size="small"
               type="text"
-              className="!text-[#94a3b8] hover:!text-white"
+              className={isDark ? "!text-[#94a3b8] hover:!text-white" : "!text-slate-600"}
               icon={<SettingOutlined />}
             >
               <span className="hidden sm:inline">设置</span>
@@ -2064,7 +2243,9 @@ function TopToolbar({
                 className={`shrink-0 rounded px-2.5 py-1 text-xs font-medium transition ${
                   active
                     ? "bg-[#2f6bff] text-white"
-                    : "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                    : isDark
+                      ? "text-[#8b98b0] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
                 {item.label}
@@ -2083,7 +2264,15 @@ function TopToolbar({
               onClick: ({ key }) => onMainIndicatorChange(key),
             }}
           >
-            <Button size="small" type="text" className="!text-xs !text-[#94a3b8] hover:!text-white">
+            <Button
+              size="small"
+              type="text"
+              className={
+                isDark
+                  ? "!text-xs !text-[#94a3b8] hover:!text-white"
+                  : "!text-xs !text-slate-600"
+              }
+            >
               主图 {mainIndicator}
             </Button>
           </Dropdown>
@@ -2111,6 +2300,7 @@ function WatchlistCard({
   error,
   collapsed,
   mobileDrawer = false,
+  isDark = true,
   onCollapsedChange,
   onOpenSearch,
   onSelect,
@@ -2121,6 +2311,7 @@ function WatchlistCard({
   error: string | null;
   collapsed: boolean;
   mobileDrawer?: boolean;
+  isDark?: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   onOpenSearch: () => void;
   onSelect: (symbol: WatchSymbol) => void;
@@ -2171,17 +2362,27 @@ function WatchlistCard({
 
   if (collapsed && !mobileDrawer) {
     return (
-      <aside className="flex h-full w-10 shrink-0 flex-col items-center rounded-lg border border-[#222a3a] bg-[#12161f] py-2.5 transition-all">
+      <aside
+        className={`flex h-full w-10 shrink-0 flex-col items-center rounded-lg border py-2.5 transition-all ${
+          isDark
+            ? "border-[#222a3a] bg-[#12161f]"
+            : "border-slate-200 bg-white"
+        }`}
+      >
         <Tooltip placement="right" title="展开自选股">
           <Button
             size="small"
             type="text"
-            className="!text-[#8b98b0] hover:!text-white"
+            className={isDark ? "!text-[#8b98b0] hover:!text-white" : "!text-slate-600"}
             icon={<MenuUnfoldOutlined />}
             onClick={() => onCollapsedChange(false)}
           />
         </Tooltip>
-        <div className="mt-3 [writing-mode:vertical-rl] text-xs font-medium tracking-widest text-[#7c889e]">
+        <div
+          className={`mt-3 [writing-mode:vertical-rl] text-xs font-medium tracking-widest ${
+            isDark ? "text-[#7c889e]" : "text-slate-500"
+          }`}
+        >
           自选
         </div>
       </aside>
@@ -2192,20 +2393,34 @@ function WatchlistCard({
     <aside
       className={
         mobileDrawer
-          ? "flex h-full min-h-0 w-full flex-col bg-[#12161f]"
-          : "flex h-full min-h-0 w-[236px] shrink-0 flex-col overflow-hidden rounded-lg border border-[#222a3a] bg-[#12161f] transition-all lg:w-[264px]"
+          ? `flex h-full min-h-0 w-full flex-col ${isDark ? "bg-[#12161f]" : "bg-white"}`
+          : `flex h-full min-h-0 w-[236px] shrink-0 flex-col overflow-hidden rounded-lg border transition-all lg:w-[264px] ${
+              isDark
+                ? "border-[#222a3a] bg-[#12161f]"
+                : "border-slate-200 bg-white"
+            }`
       }
     >
       {/* Futu-style Watchlist Header */}
       {!mobileDrawer && (
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#1c2333] px-3">
-          <span className="text-sm font-semibold text-[#e5eaf3]">自选</span>
+        <div
+          className={`flex h-11 shrink-0 items-center justify-between border-b px-3 ${
+            isDark ? "border-[#1c2333]" : "border-slate-100"
+          }`}
+        >
+          <span
+            className={`text-sm font-semibold ${
+              isDark ? "text-[#e5eaf3]" : "text-slate-900"
+            }`}
+          >
+            自选
+          </span>
           <Space size={2}>
             <Tooltip title="搜索添加自选股">
               <Button
                 size="small"
                 type="text"
-                className="!text-[#8b98b0] hover:!text-white"
+                className={isDark ? "!text-[#8b98b0] hover:!text-white" : "!text-slate-600"}
                 icon={<PlusOutlined />}
                 onClick={onOpenSearch}
               />
@@ -2214,7 +2429,7 @@ function WatchlistCard({
               <Button
                 size="small"
                 type="text"
-                className="!text-[#8b98b0] hover:!text-white"
+                className={isDark ? "!text-[#8b98b0] hover:!text-white" : "!text-slate-600"}
                 icon={<MenuFoldOutlined />}
                 onClick={() => onCollapsedChange(true)}
               />
@@ -2224,7 +2439,11 @@ function WatchlistCard({
       )}
 
       {/* Category tabs */}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#1c2333] px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        className={`flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+          isDark ? "border-[#1c2333]" : "border-slate-100"
+        }`}
+      >
         {visibleCategoryOptions.map((option) => {
           const active = option.value === selectedCategory;
           return (
@@ -2234,8 +2453,10 @@ function WatchlistCard({
               onClick={() => setActiveCategory(option.value)}
               className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium transition ${
                 active
-                  ? "bg-[#2f6bff]/20 text-[#6ea0ff]"
-                  : "text-[#7c889e] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                  ? "bg-[#2f6bff]/20 text-[#2f6bff]"
+                  : isDark
+                    ? "text-[#7c889e] hover:bg-[#1b2230] hover:text-[#e5eaf3]"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
               }`}
             >
               {option.label}
@@ -2246,7 +2467,11 @@ function WatchlistCard({
       </div>
 
       {/* Filter input */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-[#1c2333] px-2 py-2">
+      <div
+        className={`flex shrink-0 items-center gap-1.5 border-b px-2 py-2 ${
+          isDark ? "border-[#1c2333]" : "border-slate-100"
+        }`}
+      >
         <Input.Search
           allowClear
           size="small"
@@ -2262,7 +2487,13 @@ function WatchlistCard({
       </div>
 
       {/* Column headers */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[#1c2333] px-3 py-1 text-[10px] text-[#64748b]">
+      <div
+        className={`flex shrink-0 items-center justify-between border-b px-3 py-1 text-[10px] ${
+          isDark
+            ? "border-[#1c2333] text-[#64748b]"
+            : "border-slate-100 text-slate-400"
+        }`}
+      >
         <span>代码 / 名称</span>
         <span>市场</span>
       </div>
@@ -2273,7 +2504,7 @@ function WatchlistCard({
           <div className="px-3 py-2 text-xs text-[#64748b]">加载中...</div>
         )}
         {error && !loading && (
-          <div className="px-3 py-2 text-xs text-amber-400">{error}</div>
+          <div className="px-3 py-2 text-xs text-amber-500">{error}</div>
         )}
         {searchedSymbols.map((item) => {
           const active = item.ticker === activeTicker;
@@ -2283,21 +2514,43 @@ function WatchlistCard({
               key={item.ticker}
               type="button"
               onClick={() => onSelect(item)}
-              className={`flex items-center justify-between gap-2 border-b border-[#19202e] px-3 py-2 text-left transition-colors ${
-                active
-                  ? "border-l-2 border-l-[#2f6bff] bg-[#1b2436]"
-                  : "border-l-2 border-l-transparent hover:bg-[#161c28]"
+              className={`flex items-center justify-between gap-2 border-b px-3 py-2 text-left transition-colors ${
+                isDark
+                  ? active
+                    ? "border-[#19202e] border-l-2 border-l-[#2f6bff] bg-[#1b2436]"
+                    : "border-[#19202e] border-l-2 border-l-transparent hover:bg-[#161c28]"
+                  : active
+                    ? "border-slate-100 border-l-2 border-l-[#2f6bff] bg-blue-50/70"
+                    : "border-slate-100 border-l-2 border-l-transparent hover:bg-slate-50"
               }`}
             >
               <div className="min-w-0 flex-1">
-                <div className={`truncate text-[13px] font-semibold ${active ? "text-[#6ea0ff]" : "text-[#e5eaf3]"}`}>
+                <div
+                  className={`truncate text-[13px] font-semibold ${
+                    active
+                      ? "text-[#2f6bff]"
+                      : isDark
+                        ? "text-[#e5eaf3]"
+                        : "text-slate-900"
+                  }`}
+                >
                   {shortCode}
                 </div>
-                <div className="mt-0.5 truncate text-[11px] text-[#7c889e]">
+                <div
+                  className={`mt-0.5 truncate text-[11px] ${
+                    isDark ? "text-[#7c889e]" : "text-slate-500"
+                  }`}
+                >
                   {item.name}
                 </div>
               </div>
-              <span className="shrink-0 rounded bg-[#1d2535] px-1.5 py-0.5 text-[10px] font-medium text-[#8b98b0]">
+              <span
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                  isDark
+                    ? "bg-[#1d2535] text-[#8b98b0]"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
                 {item.market || "US"}
               </span>
             </button>
@@ -2395,17 +2648,25 @@ function SecuritySearchModal({
 function LeftToolbar({
   visible,
   activeTool,
+  isDark = true,
   onToolSelect,
   onClear,
 }: {
   visible: boolean;
   activeTool: string | null;
+  isDark?: boolean;
   onToolSelect: (tool: DrawingTool) => void;
   onClear: () => void;
 }) {
   if (!visible) return null;
   return (
-    <aside className="min-h-0 overflow-hidden border-r border-[#1f2838] bg-[#12161f]">
+    <aside
+      className={`min-h-0 overflow-hidden border-r ${
+        isDark
+          ? "border-[#1f2838] bg-[#12161f]"
+          : "border-slate-200 bg-white"
+      }`}
+    >
       <div className="flex h-full w-10 flex-col items-center gap-1 py-2">
         {drawingTools.map((tool) => (
           <Tooltip key={tool.overlay} placement="right" title={tool.label}>
@@ -2413,8 +2674,10 @@ function LeftToolbar({
               size="small"
               className={
                 activeTool === tool.overlay
-                  ? "!bg-[#2f6bff]/20 !text-[#6ea0ff]"
-                  : "!text-[#7c889e] hover:!text-white"
+                  ? "!bg-[#2f6bff]/20 !text-[#2f6bff]"
+                  : isDark
+                    ? "!text-[#7c889e] hover:!text-white"
+                    : "!text-slate-600 hover:!text-slate-900"
               }
               type="text"
               icon={tool.icon}
@@ -2422,12 +2685,12 @@ function LeftToolbar({
             />
           </Tooltip>
         ))}
-        <Divider className="my-1.5 !border-[#1f2838]" />
+        <Divider className={`my-1.5 ${isDark ? "!border-[#1f2838]" : ""}`} />
         <Tooltip placement="right" title="显示/隐藏">
-          <Button size="small" type="text" className="!text-[#7c889e]" icon={<EyeOutlined />} />
+          <Button size="small" type="text" className={isDark ? "!text-[#7c889e]" : "!text-slate-600"} icon={<EyeOutlined />} />
         </Tooltip>
         <Tooltip placement="right" title="锁定">
-          <Button size="small" type="text" className="!text-[#7c889e]" icon={<LockOutlined />} />
+          <Button size="small" type="text" className={isDark ? "!text-[#7c889e]" : "!text-slate-600"} icon={<LockOutlined />} />
         </Tooltip>
         <div className="flex-1" />
         <Tooltip placement="right" title="清除画线">
@@ -2440,7 +2703,7 @@ function LeftToolbar({
           />
         </Tooltip>
         <Tooltip placement="right" title="重置">
-          <Button size="small" type="text" className="!text-[#7c889e]" icon={<ClearOutlined />} onClick={onClear} />
+          <Button size="small" type="text" className={isDark ? "!text-[#7c889e]" : "!text-slate-600"} icon={<ClearOutlined />} onClick={onClear} />
         </Tooltip>
       </div>
     </aside>
