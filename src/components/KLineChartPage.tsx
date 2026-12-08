@@ -347,11 +347,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MARKET_REQUEST_CACHE_MS = 60_000;
 const MARKET_REQUEST_CACHE_MAX = 60;
 const WATCH_SYMBOLS_CACHE_KEY = "gann_v2_watch_symbols_cache_v1";
-const PREFETCH_PERIODS: Period[] = [
-  { type: "minute", span: 1 },
-  { type: "minute", span: 5 },
-  { type: "day", span: 1 },
-];
 const MAX_SCROLL_DISTANCE = 10_000_000;
 const KLINE_RIGHT_OFFSET = 96;
 const KLINE_MAX_RIGHT_OFFSET = 720;
@@ -1426,6 +1421,22 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               if (last && bar.timestamp < last.timestamp) return;
 
               const isSameBar = Boolean(last && last.timestamp === bar.timestamp);
+              const periodStepMs =
+                period.type === "minute"
+                  ? period.span * 60_000
+                  : period.type === "hour"
+                    ? period.span * 3_600_000
+                    : null;
+              if (
+                !isSameBar &&
+                last &&
+                periodStepMs !== null &&
+                bar.timestamp - last.timestamp > periodStepMs * 1.5
+              ) {
+                // Gap detected (e.g. realtime was toggled on after idle minutes); reload full tail.
+                chart.resetData();
+                return;
+              }
               const lastBackend = last as BackendKLineData | undefined;
               const mergedBar: BackendKLineData = isSameBar && lastBackend
                 ? { ...lastBackend, ...bar, backendIndicators: lastBackend.backendIndicators }
@@ -1692,19 +1703,6 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     chart.resetData();
     window.requestAnimationFrame(() => chart.resize());
   }, [activePeriod, periodValue]);
-
-  useEffect(() => {
-    const ticker = activeSymbol.ticker;
-    const currentApiPeriod = periodToApiPeriod(activePeriod.period);
-    if (!ticker) return;
-    const timer = window.setTimeout(() => {
-      for (const p of PREFETCH_PERIODS) {
-        if (periodToApiPeriod(p) === currentApiPeriod) continue;
-        void fetchMarketBars(ticker, p, "init", null, adjustTypeRef.current).catch(() => {});
-      }
-    }, 650);
-    return () => window.clearTimeout(timer);
-  }, [activeSymbol.ticker, activePeriod.period]);
 
   useEffect(() => {
     showDailyTrendSegmentsRef.current = showDailyTrendSegments;
@@ -4073,8 +4071,7 @@ async function fetchMarketBars(
     `${MARKET_API_BASE}/${apiPeriod}/${encodeURIComponent(ticker)}`,
   );
   url.searchParams.set("count", String(count));
-  // Use cached backend response on initial paint for speed; WebSocket streams live updates.
-  url.searchParams.set("refresh", loadType === "init" ? "0" : "1");
+  url.searchParams.set("refresh", "1");
   if (loadType !== "init" && from !== undefined) url.searchParams.set("from", String(from));
   if (loadType !== "init" && to !== undefined) url.searchParams.set("to", String(to));
   url.searchParams.set("adjust", String(adjustType));
@@ -4083,10 +4080,6 @@ async function fetchMarketBars(
     loadType === "init"
       ? getInitCacheKey(ticker, apiPeriod, adjustType)
       : url.toString();
-  const cachedRequest = marketRequestCache.get(requestKey);
-  if (cachedRequest && cachedRequest.expiresAt > Date.now()) {
-    return cachedRequest.data;
-  }
 
   const existingRequest = inflightMarketRequests.get(requestKey);
   if (existingRequest) return existingRequest;
