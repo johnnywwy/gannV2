@@ -215,6 +215,7 @@ function getChartStyles(mode: ChartThemeMode, version: 1 | 2) {
       tickText: { color: isDark ? "#94a3b8" : "#475569", size: 11 },
     },
     yAxis: {
+      size: 70,
       axisLine: { color: isDark ? "#1f2838" : "#e2e8f0", size: 1 },
       tickLine: { color: isDark ? "#1f2838" : "#e2e8f0", size: 1 },
       tickText: { color: isDark ? "#94a3b8" : "#475569", size: 11 },
@@ -1123,6 +1124,10 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
   const [scrollEnabled, setScrollEnabled] = useState(true);
   const [showTools, setShowTools] = useState(true);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(false);
+  const autoRefreshEnabledRef = useRef(false);
+  useEffect(() => {
+    autoRefreshEnabledRef.current = autoRefreshEnabled;
+  }, [autoRefreshEnabled]);
   const [watchlistCollapsed, setWatchlistCollapsed] = useState(false);
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = useState(false);
   const [chartThemeMode, setChartThemeMode] = useState<ChartThemeMode>(() => {
@@ -1401,8 +1406,9 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
             }, 25_000);
           };
 
+          let lastEmitAt = 0;
           entry.socket.onmessage = (event) => {
-            if (entry.disposed) return;
+            if (entry.disposed || !autoRefreshEnabledRef.current) return;
             try {
               const msg = JSON.parse(String(event.data || "{}"));
               if (msg?.type !== "candlestick") return;
@@ -1417,17 +1423,30 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
 
               const existing = marketBarsRef.current;
               const last = existing.at(-1);
-              if (last && last.timestamp === bar.timestamp) {
-                existing[existing.length - 1] = { ...last, ...bar };
-              } else if (!last || bar.timestamp > last.timestamp) {
-                existing.push(bar);
+              if (last && bar.timestamp < last.timestamp) return;
+
+              const isSameBar = Boolean(last && last.timestamp === bar.timestamp);
+              const lastBackend = last as BackendKLineData | undefined;
+              const mergedBar: BackendKLineData = isSameBar && lastBackend
+                ? { ...lastBackend, ...bar, backendIndicators: lastBackend.backendIndicators }
+                : bar;
+
+              if (isSameBar) {
+                existing[existing.length - 1] = mergedBar;
+              } else {
+                existing.push(mergedBar);
               }
-              callback(bar);
+
+              const now = Date.now();
+              if (isSameBar && now - lastEmitAt < 250) return;
+              lastEmitAt = now;
+
+              callback(mergedBar);
               const prevBar = existing.at(-2);
-              const refClose = prevBar?.close ?? bar.open;
-              const change = bar.close - refClose;
+              const refClose = prevBar?.close ?? mergedBar.open;
+              const change = mergedBar.close - refClose;
               const changePct = refClose > 0 ? (change / refClose) * 100 : 0;
-              setLatestBarQuote({ close: bar.close, change, changePct });
+              setLatestBarQuote({ close: mergedBar.close, change, changePct });
 
               const cacheKey = getInitCacheKey(ticker, apiPeriod, adjustTypeRef.current);
               const cached = marketRequestCache.get(cacheKey);
