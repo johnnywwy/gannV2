@@ -1,5 +1,5 @@
 import { Icon } from '@iconify/react'
-import { Button } from '@heroui/react'
+import { ConfigProvider, theme } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import BacktestComingSoonPage from './components/BacktestComingSoonPage'
@@ -8,6 +8,8 @@ import KLineChartPage from './components/KLineChartPage'
 import SquareNineWebPage from './platforms/web/SquareNineWebPage'
 import StatisticsPage from './components/StatisticsPage'
 import WatchlistPage from './components/WatchlistPage'
+
+const THEME_STORAGE_KEY = 'gann_v2_kline_theme_v1'
 
 const menuItems = [
   { path: '/watchlist', label: '自选', icon: { width: 24, height: 24, body: '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>' } },
@@ -33,15 +35,82 @@ const menuItems = [
   { path: '/backtest', label: '回溯测试', icon: 'gravity-ui:flask' },
 ]
 
+function readStoredTheme(): 'dark' | 'light' {
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+export function setGlobalAppTheme(next: 'dark' | 'light') {
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, next)
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('gann:kline-theme-change', { detail: next }))
+}
+
 function App() {
+  const [appTheme, setAppTheme] = useState<'dark' | 'light'>(readStoredTheme)
+  const isDark = appTheme === 'dark'
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark)
+    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
+  }, [isDark])
+
+  useEffect(() => {
+    const syncTheme = (event?: Event) => {
+      const detail = (event as CustomEvent<'dark' | 'light'> | undefined)?.detail
+      if (detail === 'dark' || detail === 'light') {
+        setAppTheme(detail)
+        return
+      }
+      setAppTheme(readStoredTheme())
+    }
+    window.addEventListener('gann:kline-theme-change', syncTheme)
+    window.addEventListener('storage', syncTheme)
+    return () => {
+      window.removeEventListener('gann:kline-theme-change', syncTheme)
+      window.removeEventListener('storage', syncTheme)
+    }
+  }, [])
+
   return (
-    <HashRouter>
-      <div className="min-h-screen bg-background">
-        <PullToRefresh />
-        <AnimatedRoutes />
-        <BottomMenu />
-      </div>
-    </HashRouter>
+    <ConfigProvider
+      theme={{
+        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        token: isDark
+          ? {
+              colorBgContainer: '#12161f',
+              colorBgElevated: '#1b2230',
+              colorBgLayout: '#0b0e14',
+              colorBorder: '#222a3a',
+              colorPrimary: '#2f6bff',
+              colorText: '#e5eaf3',
+              colorTextSecondary: '#8b98b0',
+            }
+          : {
+              colorBgContainer: '#ffffff',
+              colorBgElevated: '#ffffff',
+              colorBgLayout: '#f3f5f9',
+              colorBorder: '#e2e8f0',
+              colorPrimary: '#2f6bff',
+              colorText: '#0f172a',
+              colorTextSecondary: '#64748b',
+            },
+      }}
+    >
+      <HashRouter>
+        <div className={`min-h-screen ${isDark ? 'bg-[#0b0e14] text-[#e5eaf3]' : 'bg-[#f3f5f9] text-[#0f172a]'}`}>
+          <PullToRefresh />
+          <AnimatedRoutes />
+          <BottomMenu isDark={isDark} />
+        </div>
+      </HashRouter>
+    </ConfigProvider>
   )
 }
 
@@ -115,98 +184,41 @@ function AnimatedRoutes() {
   )
 }
 
-function BottomMenu() {
+function BottomMenu({ isDark }: { isDark: boolean }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const isKlinePage = location.pathname.startsWith('/kline')
-  const [klineTheme, setKlineTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      return window.localStorage.getItem('gann_v2_kline_theme_v1') === 'light' ? 'light' : 'dark'
-    } catch {
-      return 'dark'
-    }
-  })
-
-  useEffect(() => {
-    const syncTheme = (event?: Event) => {
-      const detail = (event as CustomEvent<'dark' | 'light'> | undefined)?.detail
-      if (detail === 'dark' || detail === 'light') {
-        setKlineTheme(detail)
-        return
-      }
-      try {
-        setKlineTheme(window.localStorage.getItem('gann_v2_kline_theme_v1') === 'light' ? 'light' : 'dark')
-      } catch {
-        setKlineTheme('dark')
-      }
-    }
-    window.addEventListener('gann:kline-theme-change', syncTheme)
-    window.addEventListener('storage', syncTheme)
-    return () => {
-      window.removeEventListener('gann:kline-theme-change', syncTheme)
-      window.removeEventListener('storage', syncTheme)
-    }
-  }, [])
-
-  if (isKlinePage) {
-    const isDark = klineTheme === 'dark'
-    return (
-      <nav
-        aria-label="主导航"
-        className={`fixed inset-x-0 bottom-0 z-50 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${
-          isDark
-            ? 'border-[#1f2838] bg-[#12161f]/95'
-            : 'border-slate-200 bg-white/95'
-        }`}
-      >
-        <div className="mx-auto grid h-[50px] max-w-xl grid-cols-5">
-          {menuItems.map((item) => {
-            const active = location.pathname === item.path
-            return (
-              <button
-                key={item.path}
-                type="button"
-                onClick={() => navigate(item.path)}
-                aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                  active
-                    ? isDark
-                      ? 'text-[#ff7a1a]'
-                      : 'text-[#2f6bff]'
-                    : isDark
-                      ? 'text-[#7c889e] hover:text-[#e5eaf3]'
-                      : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Icon icon={item.icon} className="block size-[18px] shrink-0" aria-hidden="true" />
-                <span className="text-[10px] font-medium leading-none">{item.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </nav>
-    )
-  }
 
   return (
-    <nav aria-label="主导航" className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[min(312px,calc(100%-2rem))] -translate-x-1/2">
-      <div className="grid grid-cols-5 gap-1 rounded-full border border-separator/60 bg-surface/85 p-1 shadow-lg backdrop-blur-2xl">
+    <nav
+      aria-label="主导航"
+      className={`fixed inset-x-0 bottom-0 z-50 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-xl ${
+        isDark
+          ? 'border-[#1f2838] bg-[#12161f]/95'
+          : 'border-slate-200 bg-white/95'
+      }`}
+    >
+      <div className="mx-auto grid h-[50px] max-w-xl grid-cols-5">
         {menuItems.map((item) => {
           const active = location.pathname === item.path
           return (
-            <Button
+            <button
               key={item.path}
-              size="sm"
-              variant="ghost"
-              onPress={() => navigate(item.path)}
+              type="button"
+              onClick={() => navigate(item.path)}
               aria-current={active ? 'page' : undefined}
-              className={`relative !h-12 !w-full !min-w-0 !max-w-none rounded-full !p-0 ${active ? 'bg-default text-accent' : 'text-foreground'}`}
+              className={`flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                active
+                  ? isDark
+                    ? 'text-[#ff7a1a]'
+                    : 'text-[#2f6bff]'
+                  : isDark
+                    ? 'text-[#7c889e] hover:text-[#e5eaf3]'
+                    : 'text-slate-500 hover:text-slate-900'
+              }`}
             >
-              <span className="absolute inset-0 grid grid-rows-[20px_14px] content-center justify-items-center gap-0.5">
-                <Icon icon={item.icon} className="block size-5 shrink-0" aria-hidden="true" />
-                <span className="block w-full text-center text-[10px] font-medium leading-[14px]">{item.label}</span>
-              </span>
-            </Button>
+              <Icon icon={item.icon} className="block size-[18px] shrink-0" aria-hidden="true" />
+              <span className="text-[10px] font-medium leading-none">{item.label}</span>
+            </button>
           )
         })}
       </div>

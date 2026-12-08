@@ -354,7 +354,7 @@ export default function IntradaySignalPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-4 pb-28">
+    <div className="mx-auto max-w-4xl px-4 pt-4 pb-20">
       {contextHolder}
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

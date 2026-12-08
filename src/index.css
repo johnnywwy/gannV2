@@ -13,10 +13,41 @@
 
 body {
   margin: 0;
-  overflow-y: scroll;
-  scrollbar-gutter: stable;
+  overflow-x: hidden;
   background: var(--color-background);
   color: var(--color-foreground);
+}
+
+html.dark {
+  color-scheme: dark;
+  --background: #0b0e14;
+  --surface: #12161f;
+  --surface-secondary: #1b2230;
+  --foreground: #e5eaf3;
+  --muted: #7c889e;
+  --separator: #222a3a;
+  --default: #1b2230;
+  --accent: #2f6bff;
+  --danger: #f23645;
+  --success: #00b87c;
+  --color-background: #0b0e14;
+  --color-surface: #12161f;
+  --color-surface-secondary: #1b2230;
+  --color-foreground: #e5eaf3;
+  --color-muted: #7c889e;
+  --color-separator: #222a3a;
+  --color-default: #1b2230;
+  --color-accent: #2f6bff;
+  --color-danger: #f23645;
+  --color-success: #00b87c;
+}
+
+html.dark .scanner-stock-name {
+  color: #6ea0ff;
+}
+
+html.dark .scanner-stock-code {
+  color: #7c889e;
 }
 
 * {
