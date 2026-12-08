@@ -5,8 +5,8 @@
   "start_url": "./#/backtest",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f8fafc",
-  "theme_color": "#2563eb",
+  "background_color": "#0b101b",
+  "theme_color": "#0b101b",
   "icons": [
     {
       "src": "icon-192.png",
