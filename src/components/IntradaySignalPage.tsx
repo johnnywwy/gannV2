@@ -1,0 +1,516 @@
+import {
+  BellFilled,
+  BellOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+  SendOutlined,
+} from '@ant-design/icons'
+import { Button, Card, Checkbox, Empty, Input, Radio, Space, Switch, Tag, message } from 'antd'
+import { useCallback, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+
+const API_BASE = 'https://n1-longbridge.johnnywwy.com'
+const PUSH_API = `${API_BASE}/api/push`
+const INTRADAY_API = `${API_BASE}/api/intraday-signals`
+
+const PERIOD_OPTIONS = [
+  { label: '1分钟 (1m)', value: '1m' },
+  { label: '3分钟 (3m)', value: '3m' },
+  { label: '5分钟 (5m)', value: '5m' },
+  { label: '15分钟 (15m)', value: '15m' },
+]
+
+const QUICK_SYMBOLS = [
+  'SPY.US',
+  'QQQ.US',
+  'NVDA.US',
+  'AAPL.US',
+  'MSFT.US',
+  'TSLA.US',
+  'AMZN.US',
+  'META.US',
+  'GOOGL.US',
+  'AMD.US',
+]
+
+interface ActiveSetup {
+  direction: 'long' | 'short'
+  entryPrice: number
+  timestamp: string
+}
+
+interface SubscriptionState {
+  symbol: string
+  period: string
+  barCount: number
+  lastBarTimestamp: string | null
+  lastEvaluatedBar: string | null
+  activeSetup: ActiveSetup | null
+}
+
+interface RecentAlert {
+  id: string
+  symbol: string
+  period: string
+  type: string
+  title: string
+  body: string
+  price?: number
+  sentAt?: string
+}
+
+interface IntradayStatusData {
+  enabled: boolean
+  started: boolean
+  reloading: boolean
+  updatedAt: string | null
+  symbols: string[]
+  periods: string[]
+  tradeSessions: 'intraday' | 'all'
+  ntpOnlyAfterLmacd: boolean
+  barkConfigured: boolean
+  webPush: {
+    enabled: boolean
+    publicKey: string | null
+    subscriptionCount: number
+  }
+  subscriptions: SubscriptionState[]
+  recentAlerts: RecentAlert[]
+  errors: Array<{ symbol: string; period: string; message: string; at: string }>
+}
+
+function decodeApplicationServerKey(value: string) {
+  const padding = '='.repeat((4 - (value.length % 4)) % 4)
+  const base64 = (value + padding).replaceAll('-', '+').replaceAll('_', '/')
+  const raw = window.atob(base64)
+  return Uint8Array.from(raw, character => character.charCodeAt(0))
+}
+
+async function getSwRegistration() {
+  await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`)
+  return navigator.serviceWorker.ready
+}
+
+function normalizeSymbolInput(raw: string) {
+  const cleaned = raw.trim().toUpperCase()
+  if (!cleaned) return ''
+  if (cleaned.includes('.')) return cleaned
+  if (/^[A-Z][A-Z0-9.-]*$/.test(cleaned)) return `${cleaned}.US`
+  return cleaned
+}
+
+function formatTime(iso: string | null | undefined) {
+  if (!iso) return '-'
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date(iso))
+  } catch {
+    return iso
+  }
+}
+
+export default function IntradaySignalPage() {
+  const navigate = useNavigate()
+  const [messageApi, contextHolder] = message.useMessage()
+
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [pushLoading, setPushLoading] = useState(false)
+  const [status, setStatus] = useState<IntradayStatusData | null>(null)
+
+  const [enabled, setEnabled] = useState(true)
+  const [symbols, setSymbols] = useState<string[]>([])
+  const [symbolInput, setSymbolInput] = useState('')
+  const [periods, setPeriods] = useState<string[]>(['1m'])
+  const [tradeSessions, setTradeSessions] = useState<'intraday' | 'all'>('intraday')
+  const [ntpOnlyAfterLmacd, setNtpOnlyAfterLmacd] = useState(true)
+
+  const [pushSupported] = useState(
+    () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+  )
+  const [pushSubscribed, setPushSubscribed] = useState(false)
+
+  const applyStatus = useCallback((data: IntradayStatusData) => {
+    setStatus(data)
+    setEnabled(Boolean(data.enabled))
+    setSymbols(Array.isArray(data.symbols) ? data.symbols : [])
+    setPeriods(Array.isArray(data.periods) && data.periods.length ? data.periods : ['1m'])
+    setTradeSessions(data.tradeSessions === 'all' ? 'all' : 'intraday')
+    setNtpOnlyAfterLmacd(Boolean(data.ntpOnlyAfterLmacd))
+  }, [])
+
+  const fetchStatus = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true)
+      try {
+        const res = await fetch(`${INTRADAY_API}/status`, { cache: 'no-store' })
+        const json = await res.json()
+        if (!res.ok || !json.success) throw new Error(json.message || '加载状态失败')
+        applyStatus(json.data)
+      } catch (err) {
+        if (!silent) {
+          messageApi.error(err instanceof Error ? err.message : '无法连接日内监控服务')
+        }
+      } finally {
+        if (!silent) setLoading(false)
+      }
+    },
+    [applyStatus, messageApi]
+  )
+
+  useEffect(() => {
+    void fetchStatus(false)
+  }, [fetchStatus])
+
+  useEffect(() => {
+    if (!pushSupported) return
+    void getSwRegistration()
+      .then(reg => reg.pushManager.getSubscription())
+      .then(sub => setPushSubscribed(Boolean(sub)))
+      .catch(() => setPushSubscribed(false))
+  }, [pushSupported])
+
+  const addSymbol = (raw: string) => {
+    const parts = raw
+      .split(/[\s,，;；]+/)
+      .map(normalizeSymbolInput)
+      .filter(Boolean)
+    if (!parts.length) return
+    setSymbols(prev => Array.from(new Set([...prev, ...parts])))
+    setSymbolInput('')
+  }
+
+  const removeSymbol = (target: string) => {
+    setSymbols(prev => prev.filter(item => item !== target))
+  }
+
+  const handleSave = async () => {
+    if (!symbols.length) {
+      messageApi.warning('请至少保留 1 只监控标的')
+      return
+    }
+    if (!periods.length) {
+      messageApi.warning('请至少选择 1 个监控周期')
+      return
+    }
+    setSaving(true)
+    try {
+      const res = await fetch(`${INTRADAY_API}/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enabled,
+          symbols,
+          periods,
+          tradeSessions,
+          ntpOnlyAfterLmacd,
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.success) throw new Error(json.message || '保存失败')
+      applyStatus(json.data)
+      messageApi.success('日内配置已保存到数据库并实时生效')
+    } catch (err) {
+      messageApi.error(err instanceof Error ? err.message : '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleEnablePush = async () => {
+    setPushLoading(true)
+    try {
+      const configRes = await fetch(`${PUSH_API}/config`, { cache: 'no-store' })
+      const configJson = await configRes.json()
+      if (!configRes.ok || !configJson?.data?.publicKey) throw new Error('后端推送未启用')
+
+      const permission = await Notification.requestPermission()
+      if (permission !== 'granted') throw new Error('未获得系统通知权限')
+
+      const reg = await getSwRegistration()
+      const existing = await reg.pushManager.getSubscription()
+      const sub =
+        existing ||
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeApplicationServerKey(configJson.data.publicKey),
+        }))
+
+      const saveRes = await fetch(`${PUSH_API}/subscriptions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: sub.toJSON(), platform: navigator.platform }),
+      })
+      if (!saveRes.ok) throw new Error('保存本机推送订阅失败')
+
+      setPushSubscribed(true)
+      messageApi.success('本机推送已开启，将自动接收日内提醒')
+      await fetchStatus(true)
+    } catch (err) {
+      messageApi.error(err instanceof Error ? err.message : '开启推送失败')
+    } finally {
+      setPushLoading(false)
+    }
+  }
+
+  const handleTestPush = async () => {
+    setPushLoading(true)
+    try {
+      let endpoint: string | null = null
+      if (pushSupported) {
+        const reg = await getSwRegistration()
+        const sub = await reg.pushManager.getSubscription()
+        endpoint = sub?.endpoint || null
+      }
+      const res = await fetch(`${INTRADAY_API}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: symbols[0] || 'SPY.US',
+          period: periods[0] || '1m',
+          endpoint,
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.success) throw new Error(json.message || '测试推送失败')
+      const sent = (json.data?.webPush?.sent || 0) + (json.data?.bark?.sent || 0)
+      if (sent > 0) {
+        messageApi.success('日内测试提醒已发送，请查看手机/电脑通知')
+      } else {
+        messageApi.warning('未找到有效的推送订阅设备，请先点击「开启本机推送」')
+      }
+    } catch (err) {
+      messageApi.error(err instanceof Error ? err.message : '测试推送失败')
+    } finally {
+      setPushLoading(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-4xl px-4 pt-4 pb-28">
+      {contextHolder}
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-semibold text-foreground">日内信号提醒</h1>
+          <p className="text-xs text-muted">
+            收线确认触发 · LMACD 底部买入/顶部卖出开仓 · NTP 卖1/卖2、买1/买2 出场参考
+          </p>
+        </div>
+        <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchStatus(false)}>
+          刷新状态
+        </Button>
+      </div>
+
+      <Space direction="vertical" size="middle" className="w-full">
+        <Card
+          size="small"
+          title="1. 本机推送订阅（复用现有 PWA 推送，无需装 App）"
+          extra={
+            <Tag color={status?.webPush?.subscriptionCount ? 'green' : 'default'}>
+              已绑定 {status?.webPush?.subscriptionCount ?? 0} 台设备
+            </Tag>
+          }
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-muted">
+              {pushSupported
+                ? pushSubscribed
+                  ? '当前设备已开启推送，触发日内信号后将直接弹出系统通知。'
+                  : '点击右侧按钮授权本机接收日内实时信号通知。'
+                : 'iPhone 请先用 Safari 将本站「添加到主屏幕」，再从主屏幕打开并开启推送。'}
+            </div>
+            <Space>
+              {!pushSubscribed && (
+                <Button
+                  type="primary"
+                  icon={<BellOutlined />}
+                  disabled={!pushSupported}
+                  loading={pushLoading}
+                  onClick={() => void handleEnablePush()}
+                >
+                  开启本机推送
+                </Button>
+              )}
+              <Button
+                icon={pushSubscribed ? <SendOutlined /> : <BellFilled />}
+                loading={pushLoading}
+                onClick={() => void handleTestPush()}
+              >
+                发送日内测试推送
+              </Button>
+            </Space>
+          </div>
+        </Card>
+
+        <Card
+          size="small"
+          title="2. 日内监控设置（保存到服务器 SQLite，保存即热生效）"
+          extra={
+            <Space>
+              <span className="text-xs text-muted">总开关</span>
+              <Switch checked={enabled} onChange={setEnabled} checkedChildren="开" unCheckedChildren="关" />
+            </Space>
+          }
+        >
+          <Space direction="vertical" size="middle" className="w-full">
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-foreground">监控大票列表（{symbols.length} 只）</div>
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {symbols.map(sym => (
+                  <Tag
+                    key={sym}
+                    closable
+                    color="blue"
+                    onClose={e => {
+                      e.preventDefault()
+                      removeSymbol(sym)
+                    }}
+                  >
+                    {sym}
+                  </Tag>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  value={symbolInput}
+                  onChange={e => setSymbolInput(e.target.value)}
+                  onPressEnter={() => addSymbol(symbolInput)}
+                  placeholder="输入代码如 SPY 或 NVDA.US（回车添加，支持逗号批量）"
+                  className="max-w-sm"
+                />
+                <Button icon={<PlusOutlined />} onClick={() => addSymbol(symbolInput)}>
+                  添加
+                </Button>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
+                <span>快捷添加：</span>
+                {QUICK_SYMBOLS.filter(s => !symbols.includes(s)).map(sym => (
+                  <Tag
+                    key={sym}
+                    className="cursor-pointer"
+                    onClick={() => addSymbol(sym)}
+                  >
+                    + {sym}
+                  </Tag>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-foreground">监控 K 线周期</div>
+              <Checkbox.Group
+                options={PERIOD_OPTIONS}
+                value={periods}
+                onChange={values => setPeriods(values as string[])}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-foreground">交易时段</div>
+                <Radio.Group
+                  value={tradeSessions}
+                  onChange={e => setTradeSessions(e.target.value)}
+                  optionType="button"
+                  buttonStyle="solid"
+                  size="small"
+                >
+                  <Radio.Button value="intraday">仅盘中</Radio.Button>
+                  <Radio.Button value="all">含盘前盘后</Radio.Button>
+                </Radio.Group>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Switch checked={ntpOnlyAfterLmacd} onChange={setNtpOnlyAfterLmacd} />
+                <span className="text-xs text-foreground">
+                  NTP 卖1/卖2、买1/买2 仅在 LMACD 开仓信号后提醒（防刷屏）
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-separator/50 pt-3">
+              <span className="text-xs text-muted">
+                {status?.updatedAt ? `上次保存：${formatTime(status.updatedAt)}` : '当前使用默认配置'}
+              </span>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                loading={saving}
+                onClick={() => void handleSave()}
+              >
+                保存并立即生效
+              </Button>
+            </div>
+          </Space>
+        </Card>
+
+        <Card
+          size="small"
+          title={`3. 实时订阅状态（${status?.subscriptions?.length ?? 0} 个通道运行中）`}
+        >
+          {status?.subscriptions?.length ? (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {status.subscriptions.map(item => (
+                <div
+                  key={`${item.symbol}-${item.period}`}
+                  className="flex items-center justify-between rounded-lg border border-separator/60 px-3 py-2 text-xs"
+                >
+                  <div>
+                    <div className="font-medium text-foreground">
+                      {item.symbol} <Tag className="ml-1">{item.period}</Tag>
+                    </div>
+                    <div className="text-muted">
+                      预热 {item.barCount} 根 · 最新 {formatTime(item.lastBarTimestamp)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    {item.activeSetup ? (
+                      <Tag color={item.activeSetup.direction === 'long' ? 'green' : 'red'}>
+                        {item.activeSetup.direction === 'long' ? '做多跟踪' : '做空跟踪'} @{' '}
+                        {item.activeSetup.entryPrice.toFixed(2)}
+                      </Tag>
+                    ) : (
+                      <Tag>等待 LMACD</Tag>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Empty description={enabled ? '正在建立实时订阅...' : '日内监控已暂停'} />
+          )}
+        </Card>
+
+        <Card size="small" title={`4. 最近日内提醒记录（${status?.recentAlerts?.length ?? 0} 条）`}>
+          {status?.recentAlerts?.length ? (
+            <div className="space-y-2">
+              {status.recentAlerts.map(alert => (
+                <div
+                  key={alert.id}
+                  onClick={() => navigate('/kline')}
+                  className="cursor-pointer rounded-lg border border-separator/60 px-3 py-2 transition hover:border-accent"
+                >
+                  <div className="flex items-center justify-between gap-2 text-sm font-medium text-foreground">
+                    <span>{alert.title}</span>
+                    <span className="text-xs font-normal text-muted">{formatTime(alert.sentAt)}</span>
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted">{alert.body}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Empty description="暂无触发记录，出现收线确认信号后会显示在这里" />
+          )}
+        </Card>
+      </Space>
+    </div>
+  )
+}

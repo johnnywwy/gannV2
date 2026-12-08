@@ -3,6 +3,7 @@ import { Button } from '@heroui/react'
 import { useEffect, useRef, useState } from 'react'
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import BacktestComingSoonPage from './components/BacktestComingSoonPage'
+import IntradaySignalPage from './components/IntradaySignalPage'
 import KLineChartPage from './components/KLineChartPage'
 import SquareNineWebPage from './platforms/web/SquareNineWebPage'
 import StatisticsPage from './components/StatisticsPage'
@@ -20,6 +21,7 @@ const menuItems = [
     },
   },
   { path: '/kline', label: 'K线图', icon: 'gravity-ui:chart-column' },
+  { path: '/intraday', label: '日内', icon: 'gravity-ui:bell-dot' },
   { path: '/backtest', label: '回溯测试', icon: 'gravity-ui:flask' },
 ]
 
@@ -96,6 +98,7 @@ function AnimatedRoutes() {
         <Route path="/kline-legacy" element={<KLineChartPage />} />
         <Route path="/kline-v2" element={<KLineChartPage version={2} />} />
         <Route path="/backtest" element={<BacktestComingSoonPage />} />
+        <Route path="/intraday" element={<IntradaySignalPage />} />
         <Route path="/statistics" element={<StatisticsPage />} />
         <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -109,8 +112,8 @@ function BottomMenu() {
   const navigate = useNavigate()
 
   return (
-    <nav aria-label="主导航" className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[min(252px,calc(100%-2rem))] -translate-x-1/2">
-      <div className="grid grid-cols-4 gap-1 rounded-full border border-separator/60 bg-surface/85 p-1 shadow-lg backdrop-blur-2xl">
+    <nav aria-label="主导航" className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[min(312px,calc(100%-2rem))] -translate-x-1/2">
+      <div className="grid grid-cols-5 gap-1 rounded-full border border-separator/60 bg-surface/85 p-1 shadow-lg backdrop-blur-2xl">
         {menuItems.map((item) => {
           const active = location.pathname === item.path
           return (
