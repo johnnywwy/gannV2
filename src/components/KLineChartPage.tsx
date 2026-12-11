@@ -1384,7 +1384,10 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
         let attempt = 0;
         const connect = () => {
           if (entry.disposed) return;
-          const wsUrl = `${WS_KLINE_BASE}/${encodeURIComponent(apiPeriod)}/${encodeURIComponent(ticker)}?count=${INIT_KLINE_REQUEST_COUNT}`;
+          const isUsIntraday =
+            ticker.toUpperCase().endsWith(".US") &&
+            (period.type === "minute" || period.type === "hour");
+          const wsUrl = `${WS_KLINE_BASE}/${encodeURIComponent(apiPeriod)}/${encodeURIComponent(ticker)}?count=${INIT_KLINE_REQUEST_COUNT}${isUsIntraday ? "&tradeSession=all" : ""}`;
           try {
             entry.socket = new WebSocket(wsUrl);
           } catch {
@@ -4075,6 +4078,12 @@ async function fetchMarketBars(
   if (loadType !== "init" && from !== undefined) url.searchParams.set("from", String(from));
   if (loadType !== "init" && to !== undefined) url.searchParams.set("to", String(to));
   url.searchParams.set("adjust", String(adjustType));
+  if (
+    ticker.toUpperCase().endsWith(".US") &&
+    (period.type === "minute" || period.type === "hour")
+  ) {
+    url.searchParams.set("tradeSession", "all");
+  }
 
   const requestKey =
     loadType === "init"
