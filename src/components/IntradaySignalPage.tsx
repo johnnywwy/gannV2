@@ -594,17 +594,14 @@ export default function IntradaySignalPage() {
         </Card>
 
         {(() => {
-          const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
-          const todayAlerts = (status?.recentAlerts ?? []).filter(alert => {
-            if (!alert.sentAt) return true
-            const alertDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date(alert.sentAt))
-            return alertDay === todayKey
-          })
+          const recentAlerts = (status?.recentAlerts ?? []).filter(alert =>
+            !alert.sentAt || Date.parse(alert.sentAt) >= Date.now() - 86400000
+          )
           return (
-            <Card size="small" title={`今日日内提醒记录（${todayAlerts.length} 条）`}>
-              {todayAlerts.length ? (
+            <Card size="small" title={`近 24 小时日内提醒记录（${recentAlerts.length} 条）`}>
+              {recentAlerts.length ? (
                 <div className="space-y-2">
-                  {todayAlerts.map(alert => {
+                  {recentAlerts.map(alert => {
                     const isLmacd = alert.type.startsWith('lmacd_')
                     const isNtp = alert.type.startsWith('ntp_')
                     const sourceTag = isLmacd ? (
@@ -634,7 +631,7 @@ export default function IntradaySignalPage() {
                   })}
                 </div>
               ) : (
-                <Empty description="今日暂无触发记录，出现收线确认信号后会显示在这里" />
+                <Empty description="近 24 小时暂无触发记录，出现收线确认信号后会显示在这里" />
               )}
             </Card>
           )
