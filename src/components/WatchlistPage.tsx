@@ -320,7 +320,7 @@ export default function WatchlistPage() {
 
       {stale && <div className="mb-2 text-xs text-amber-500">富途同步超时 · 显示上次保存的自选</div>}
       <nav aria-label="美股主题" className="mb-3 flex gap-2 overflow-x-auto pb-1">
-        {groups.filter(g=>g.type==='VIEW'||g.name==='全部').map(g=>
+        {groups.filter(g=>g.type==='VIEW'||g.name==='全部').sort((a,b)=>Number(b.name==='大盘')-Number(a.name==='大盘')).map(g=>
           <button type="button" key={g.name} aria-pressed={group===g.name}
             className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-medium '+(group===g.name?'bg-blue-600 text-white':'bg-slate-400/10 text-muted')}
             onClick={()=>{choose(g.name);setActiveCategory('us');setSortField('default')}}>
