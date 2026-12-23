@@ -137,8 +137,9 @@ export default function WatchlistPage() {
   const navigate = useNavigate()
   const [messageApi, contextHolder] = message.useMessage()
 
-  const [groups,setGroups]=useState<Array<{name:string;securities:Array<{symbol:string;name:string;market:string}>}>>([])
-  const [group,choose]=useState('全部')
+  const [groups,setGroups]=useState<Array<{name:string;type?:string;securities:Array<{symbol:string;name:string;market:string}>}>>([])
+  const [group,choose]=useState('美股监控池')
+  const [stale,setStale]=useState(false)
   const items=useMemo<WatchItem[]>(()=>groups.find(g=>g.name===group)?.securities.map(x=>({ticker:x.symbol,name:x.name,market:x.market,groupId:null,category:inferCategory(x.symbol)??'other'}))??[],[groups,group])
   const [quotes, setQuotes] = useState<Record<string, QuoteItem>>({})
   const [sparklines, setSparklines] = useState<Record<string, SparklinePayload>>({})
@@ -197,6 +198,7 @@ export default function WatchlistPage() {
       const payload = await res.json()
       if (!Array.isArray(payload?.data?.groups)) throw new Error('富途分组数据不可用')
       setGroups(payload.data.groups)
+      setStale(Boolean(payload.data.stale))
       choose(current => payload.data.groups.some((g: { name: string }) => g.name === current) ? current : '全部')
     } catch (err) {
       if (!silent) {
@@ -213,7 +215,9 @@ export default function WatchlistPage() {
   )
 
   useEffect(() => {
-    void loadStocks(items.length > 0)
+    void loadStocks()
+    const timer = window.setInterval(()=>{if(!document.hidden)void loadStocks(true)},120000)
+    return ()=>window.clearInterval(timer)
   }, [loadStocks])
 
   useEffect(() => {
@@ -307,15 +311,25 @@ export default function WatchlistPage() {
           <select aria-label="富途分组" value={group} className="max-w-[43vw] rounded p-1 bg-surface" onChange={e=>{
             const name=e.target.value
             choose(name)
+            setSortField("default")
             setActiveCategory(inferCategory(groups.find(g=>g.name===name)?.securities[0]?.symbol??'')??'other')
           }}>{groups.map(g=><option key={g.name} value={g.name}>{g.name} ({g.securities.length})</option>)}</select>
           <Button size="small" type="text" onClick={()=>{void loadStocks()}}>刷新</Button>
         </div>
       </header>
 
+      {stale && <div className="mb-2 text-xs text-amber-500">富途同步超时 · 显示上次保存的自选</div>}
+      <nav aria-label="美股主题" className="mb-3 flex gap-2 overflow-x-auto pb-1">
+        {groups.filter(g=>g.type==='VIEW'||g.name==='全部').map(g=>
+          <button type="button" key={g.name} aria-pressed={group===g.name}
+            className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-medium '+(group===g.name?'bg-blue-600 text-white':'bg-slate-400/10 text-muted')}
+            onClick={()=>{choose(g.name);setActiveCategory('us');setSortField('default')}}>
+            {g.name} <span className="opacity-75">{g.securities.length}</span>
+          </button>)}
+      </nav>
       {/* Futu Style Category Tabs */}
       <div className="mb-1 flex items-center gap-3 border-b border-separator">
-        {CATEGORY_TABS.map(tab => {
+        {CATEGORY_TABS.filter(t=>counts[t.key] || t.key===activeCategory).map(tab => {
           const active = activeCategory === tab.key
           return (
             <button

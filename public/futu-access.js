@@ -4,7 +4,7 @@
  let asked=false
  window.fetch=async(input,opts={})=>{
    const u=new URL(input.url||input,location.href)
-   if(u.origin!=='https://n1-longbridge.johnnywwy.com'||u.pathname!=='/api/stocks')return request(input,opts)
+   if(u.origin!=='https://n1-longbridge.johnnywwy.com'||(u.pathname!=='/api/stocks'&&!u.pathname.startsWith('/api/intraday-signals/')))return request(input,opts)
    let key=localStorage.getItem(name)
    if(!key&&!asked){
      asked=true

@@ -2,10 +2,9 @@ import {
   BellFilled,
   BellOutlined,
   SaveOutlined,
-  SearchOutlined,
   SendOutlined,
 } from '@ant-design/icons'
-import { Button, Card, Checkbox, Empty, Input, Radio, Space, Spin, Switch, Tag, message } from 'antd'
+import { Button, Card, Empty, Radio, Space, Switch, Tag, message } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { saveKLineActiveSymbol } from '../utils/kLineStore'
@@ -13,40 +12,11 @@ import { saveKLineActiveSymbol } from '../utils/kLineStore'
 const API_BASE = 'https://n1-longbridge.johnnywwy.com'
 const PUSH_API = `${API_BASE}/api/push`
 const INTRADAY_API = `${API_BASE}/api/intraday-signals`
-const SEARCH_API = `${API_BASE}/api/securities/search`
-
-const PERIOD_OPTIONS = [
-  { label: '1分钟', value: '1m' },
-  { label: '3分钟', value: '3m' },
-  { label: '5分钟', value: '5m' },
-  { label: '15分钟', value: '15m' },
-]
-
 const PERIOD_LABEL_MAP: Record<string, string> = {
   '1m': '1分钟',
   '3m': '3分钟',
   '5m': '5分钟',
   '15m': '15分钟',
-}
-
-const QUICK_SYMBOLS = [
-  'SPY.US',
-  'QQQ.US',
-  'NVDA.US',
-  'AAPL.US',
-  'MSFT.US',
-  'TSLA.US',
-  'AMZN.US',
-  'META.US',
-  'GOOGL.US',
-  'AMD.US',
-]
-
-interface SearchStock {
-  symbol: string
-  name?: string
-  nameCn?: string
-  nameEn?: string
 }
 
 interface ActiveSetup {
@@ -84,6 +54,7 @@ interface IntradayStatusData {
   started: boolean
   reloading: boolean
   updatedAt: string | null
+  watch?: {updatedAt?:string;stale:boolean;online:boolean;pending:string[]}
   symbols: string[]
   periods: string[]
   tradeSessions: 'intraday' | 'all'
@@ -115,12 +86,6 @@ function formatSymbolDisplay(symbol: string) {
   return String(symbol || '').replace(/\.(US|SH|SZ|HK)$/i, '')
 }
 
-function marketLabel(symbol: string) {
-  if (symbol.endsWith('.US')) return '美股'
-  if (symbol.endsWith('.HK')) return '港股'
-  if (symbol.endsWith('.SH') || symbol.endsWith('.SZ')) return 'A股'
-  return ''
-}
 
 function formatTime(iso: string | null | undefined) {
   if (!iso) return '-'
@@ -153,10 +118,6 @@ export default function IntradaySignalPage() {
   const [periods, setPeriods] = useState<string[]>(['1m'])
   const [tradeSessions, setTradeSessions] = useState<'intraday' | 'all'>('intraday')
   const [ntpOnlyAfterLmacd, setNtpOnlyAfterLmacd] = useState(true)
-
-  const [searchQuery, setSearchQuery] = useState('')
-  const [searchResults, setSearchResults] = useState<SearchStock[]>([])
-  const [searching, setSearching] = useState(false)
 
   const [pushSupported] = useState(
     () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
@@ -209,8 +170,9 @@ export default function IntradaySignalPage() {
         const result = await response.json()
         if (result.success && !controller.signal.aborted) {
           const data: IntradayStatusData = result.data
+          setSymbols(data.symbols)
           setStatus(previous => previous && previous.updatedAt === data.updatedAt
-            ? { ...previous, subscriptions: data.subscriptions, recentAlerts: data.recentAlerts, errors: data.errors }
+            ? { ...previous, watch:data.watch, subscriptions: data.subscriptions, recentAlerts: data.recentAlerts, errors: data.errors }
             : previous)
         }
       } catch (error) {
@@ -248,62 +210,7 @@ export default function IntradaySignalPage() {
       .catch(() => setPushSubscribed(false))
   }, [pushSupported])
 
-  useEffect(() => {
-    const q = searchQuery.trim()
-    if (!q) {
-      setSearchResults([])
-      setSearching(false)
-      return
-    }
-    const controller = new AbortController()
-    const timer = setTimeout(() => {
-      setSearching(true)
-      void fetch(`${SEARCH_API}?q=${encodeURIComponent(q)}&limit=15`, {
-        signal: controller.signal,
-      })
-        .then(async res => {
-          const payload = await res.json()
-          if (!res.ok || !payload.success) throw new Error(payload.message || '搜索失败')
-          return (payload.data || []) as SearchStock[]
-        })
-        .then(items => {
-          if (!controller.signal.aborted) {
-            setSearchResults(items.filter(item => /\.(US|SH|SZ|HK)$/i.test(item.symbol)))
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setSearchResults([])
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearching(false)
-        })
-    }, 280)
-
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [searchQuery])
-
-  const addSymbol = (symbol: string) => {
-    const normalized = symbol.trim().toUpperCase()
-    if (!normalized) return
-    setSymbols(prev => (prev.includes(normalized) ? prev : [...prev, normalized]))
-  }
-
-  const removeSymbol = (target: string) => {
-    setSymbols(prev => prev.filter(item => item !== target))
-  }
-
   const handleSave = async () => {
-    if (!symbols.length) {
-      messageApi.warning('请至少保留 1 只监控标的')
-      return
-    }
-    if (!periods.length) {
-      messageApi.warning('请至少选择 1 个监控周期')
-      return
-    }
     setSaving(true)
     try {
       const res = await fetch(`${INTRADAY_API}/config`, {
@@ -311,7 +218,6 @@ export default function IntradaySignalPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           enabled,
-          symbols,
           periods,
           tradeSessions,
           ntpOnlyAfterLmacd,
@@ -466,92 +372,16 @@ export default function IntradaySignalPage() {
         >
           <Space direction="vertical" size="middle" className="w-full">
             <div>
-              <div className="mb-1.5 text-xs font-medium text-foreground">监控列表（{symbols.length} 只）</div>
-              <div className="mb-2.5 flex flex-wrap gap-1.5">
-                {symbols.map(sym => (
-                  <Tag
-                    key={sym}
-                    closable
-                    color="blue"
-                    onClose={e => {
-                      e.preventDefault()
-                      removeSymbol(sym)
-                    }}
-                  >
-                    {formatSymbolDisplay(sym)}
-                  </Tag>
-                ))}
+              <div className="mb-2 font-medium">富途美股自选 · 1 分钟</div>
+              <div className="flex flex-wrap gap-2">
+                <Tag color="blue">符合条件 {symbols.length}</Tag>
+                <Tag color={status?.watch?.online ? 'green' : 'orange'}>{status?.watch?.online ? '已接入 ' + status.subscriptions.length : '行情未连接'}</Tag>
+                {!!status?.watch?.pending.length && <Tag color="orange">待接入 {status.watch.pending.length}</Tag>}
               </div>
-
-              <Input
-                allowClear
-                prefix={<SearchOutlined className="text-muted" />}
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="搜索股票代码或名称，如 SPY、英伟达、苹果、TSLA"
-                className="max-w-md"
-              />
-
-              {searchQuery.trim() && (
-                <div className="mt-2 max-h-60 overflow-y-auto rounded-lg border border-separator/60 bg-surface p-1.5">
-                  {searching ? (
-                    <div className="flex items-center justify-center py-4">
-                      <Spin size="small" />
-                      <span className="ml-2 text-xs text-muted">正在搜索…</span>
-                    </div>
-                  ) : searchResults.length ? (
-                    <div className="space-y-1">
-                      {searchResults.map(stock => {
-                        const exists = symbols.includes(stock.symbol)
-                        const displayName = stock.nameCn || stock.name || stock.nameEn || stock.symbol
-                        return (
-                          <button
-                            key={stock.symbol}
-                            type="button"
-                            disabled={exists}
-                            onClick={() => {
-                              addSymbol(stock.symbol)
-                              setSearchQuery('')
-                              setSearchResults([])
-                            }}
-                            className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition hover:bg-default disabled:opacity-50"
-                          >
-                            <span className="min-w-0">
-                              <span className="block truncate text-sm font-medium text-foreground">
-                                {formatSymbolDisplay(stock.symbol)}
-                                <span className="ml-2 text-xs font-normal text-muted">{displayName}</span>
-                              </span>
-                            </span>
-                            <span className="ml-2 shrink-0 text-xs text-accent">
-                              {exists ? '已添加' : `+ 添加${marketLabel(stock.symbol) ? ` (${marketLabel(stock.symbol)})` : ''}`}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div className="py-3 text-center text-xs text-muted">未找到匹配标的</div>
-                  )}
-                </div>
-              )}
-
-              <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted">
-                <span>快捷添加：</span>
-                {QUICK_SYMBOLS.filter(s => !symbols.includes(s)).map(sym => (
-                  <Tag key={sym} className="cursor-pointer" onClick={() => addSymbol(sym)}>
-                    + {formatSymbolDisplay(sym)}
-                  </Tag>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1.5 text-xs font-medium text-foreground">监控 K 线周期</div>
-              <Checkbox.Group
-                options={PERIOD_OPTIONS}
-                value={periods}
-                onChange={values => setPeriods(values as string[])}
-              />
+              <p className="my-2 text-xs text-muted">在富途增删自选后自动同步。只监控美股正股和普通 ETF，盘前、盘中、盘后分段计算。</p>
+              {status?.watch?.stale && <p className="mb-2 text-amber-500">自选同步超时，当前为上次成功同步的名单</p>}
+              {status?.watch?.updatedAt && <p className="text-xs text-muted">自选更新于 {formatTime(status.watch.updatedAt)}</p>}
+              {!!status?.watch?.pending.length && <details className="mt-2"><summary className="cursor-pointer">待接入名单</summary><div className="mt-2 flex flex-wrap gap-1">{status.watch.pending.map(s=><Tag key={s}>{formatSymbolDisplay(s)}</Tag>)}</div></details>}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -565,14 +395,14 @@ export default function IntradaySignalPage() {
                   size="small"
                 >
                   <Radio.Button value="intraday">仅盘中</Radio.Button>
-                  <Radio.Button value="all">含盘前盘后</Radio.Button>
+                  <Radio.Button value="all">三段独立</Radio.Button>
                 </Radio.Group>
               </div>
 
               <div className="flex items-center gap-2">
                 <Switch checked={ntpOnlyAfterLmacd} onChange={setNtpOnlyAfterLmacd} />
                 <span className="text-xs text-foreground">
-                  先 LMACD 底部买入，再提醒 NTP / LMACD 卖出（防刷屏）
+                  NTP 跟踪仅在 LMACD 信号后开启
                 </span>
               </div>
             </div>
