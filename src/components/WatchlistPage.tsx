@@ -34,6 +34,12 @@ const CATEGORY_TABS: Array<{ key: CategoryKey; label: string }> = [
   { key: 'cn', label: 'A股' }, {key:'other',label:'其他'},
 ]
 
+function quickRank(name:string) {
+  const first=['大盘','重点关注','科技七巨头','半导体与存储','全部','美股监控池']
+  const i=first.indexOf(name)
+  return i>=0?i:name==='中概股'?100:10
+}
+
 function formatShortCode(symbol: string) {
   return String(symbol || '').replace(/\.(US|SH|SZ|HK)$/i, '')
 }
@@ -138,7 +144,8 @@ export default function WatchlistPage() {
   const [messageApi, contextHolder] = message.useMessage()
 
   const [groups,setGroups]=useState<Array<{name:string;type?:string;securities:Array<{symbol:string;name:string;market:string}>}>>([])
-  const [group,choose]=useState('美股监控池')
+  const viewOnly=useMemo(()=>new Set(groups.filter(g=>g.name.endsWith('仅查看')).flatMap(g=>g.securities.map(x=>x.symbol))),[groups])
+  const [group,choose]=useState('全部')
   const [stale,setStale]=useState(false)
   const items=useMemo<WatchItem[]>(()=>groups.find(g=>g.name===group)?.securities.map(x=>({ticker:x.symbol,name:x.name,market:x.market,groupId:null,category:inferCategory(x.symbol)??'other'}))??[],[groups,group])
   const [quotes, setQuotes] = useState<Record<string, QuoteItem>>({})
@@ -320,7 +327,7 @@ export default function WatchlistPage() {
 
       {stale && <div className="mb-2 text-xs text-amber-500">富途同步超时 · 显示上次保存的自选</div>}
       <nav aria-label="美股主题" className="mb-3 flex gap-2 overflow-x-auto pb-1">
-        {groups.filter(g=>g.type==='VIEW'||g.name==='全部').sort((a,b)=>Number(b.name==='大盘')-Number(a.name==='大盘')).map(g=>
+        {groups.filter(g=>g.type==='VIEW'||g.name==='全部').sort((a,b)=>quickRank(a.name)-quickRank(b.name)).map(g=>
           <button type="button" key={g.name} aria-pressed={group===g.name}
             className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-medium '+(group===g.name?'bg-blue-600 text-white':'bg-slate-400/10 text-muted')}
             onClick={()=>{choose(g.name);setActiveCategory('us');setSortField('default')}}>
@@ -417,6 +424,7 @@ export default function WatchlistPage() {
                   </div>
                   <div className="mt-0.5 text-[11px] text-muted">
                     {formatShortCode(item.ticker)}
+                    {viewOnly.has(item.ticker) && <span className="ml-1 rounded bg-amber-500/10 px-1 text-[10px] text-amber-600">仅查看</span>}
                   </div>
                 </button>
 
