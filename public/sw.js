@@ -1,4 +1,7 @@
-const CACHE_NAME = 'longbridge-pwa-v1'
+const signalIcons = {
+  buy: './buy-up.png',
+  sell: './sell-down.png',
+}
 
 self.addEventListener('install', event => {
   event.waitUntil(self.skipWaiting())
@@ -16,11 +19,11 @@ self.addEventListener('push', event => {
     payload = { body: event.data?.text() || '新的扫描信号已经生成。' }
   }
 
-  event.waitUntil(self.registration.showNotification(payload.title || '长桥信号扫描', {
+  event.waitUntil(self.registration.showNotification(payload.title || '富途信号扫描', {
     body: payload.body || '新的扫描信号已经生成。',
-    icon: './icon-192.png',
+    icon: Object.hasOwn(signalIcons, payload.side) ? signalIcons[payload.side] : './icon-192.png',
     badge: './icon-192.png',
-    tag: payload.tag || 'longbridge-signal',
+    tag: payload.tag || 'futu-signal',
     renotify: true,
     data: { url: payload.url || './#/backtest' },
   }))

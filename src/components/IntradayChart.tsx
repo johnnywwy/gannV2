@@ -1,3 +1,4 @@
+import {ftCode} from '../futu'
 import { Spin } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -127,11 +128,11 @@ export default function IntradayChart({
       try {
         const [intradayRes, quoteRes] = await Promise.all([
           fetch(
-            `${API_BASE}/intraday/${encodeURIComponent(symbol)}?tradeSession=intraday`,
+            `${API_BASE}/intraday/${encodeURIComponent(ftCode(symbol))}?session=RTH`,
             { cache: "no-store" },
           ),
           fetch(
-            `${API_BASE}/watchlist/quotes?symbols=${encodeURIComponent(symbol)}`,
+            `${API_BASE}/watchlist/quotes?symbols=${encodeURIComponent(ftCode(symbol))}`,
             { cache: "no-store" },
           ).catch(() => null),
         ]);

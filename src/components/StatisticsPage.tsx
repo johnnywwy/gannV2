@@ -1,3 +1,4 @@
+import {ftCode} from '../futu'
 import { BarChartOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Space, Table, Tabs, Tag, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -195,12 +196,12 @@ export default function StatisticsPage() {
 async function fetchDailyBars() {
   const from = new Date(`${START_DATE}T00:00:00`).getTime();
   const to = Date.now();
-  const url = new URL(`${API_BASE}/kline/day/${encodeURIComponent(SYMBOL)}`);
-  url.searchParams.set("from", String(from));
-  url.searchParams.set("to", String(to));
-  url.searchParams.set("count", "12000");
+  const url = new URL(`${API_BASE}/kline/K_DAY/${encodeURIComponent(ftCode(SYMBOL))}`);
+  url.searchParams.set("start", String(from));
+  url.searchParams.set("end", String(to));
+  url.searchParams.set("max_count", "12000");
   url.searchParams.set("refresh", "1");
-  url.searchParams.set("adjust", "1");
+  url.searchParams.set("autype", "qfq");
 
   const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error(`日线接口失败：${response.status}`);

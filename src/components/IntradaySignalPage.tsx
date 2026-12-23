@@ -73,6 +73,10 @@ interface RecentAlert {
   body: string
   price?: number
   sentAt?: string
+  barTimestamp?: string
+  source?: string
+  signalTimestamp?: string
+  lmacd?: { diff: number; dea: number; macd: number; bottomBuy: number; topSell: number }
 }
 
 interface IntradayStatusData {
@@ -122,6 +126,7 @@ function formatTime(iso: string | null | undefined) {
   if (!iso) return '-'
   try {
     return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai',
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -189,6 +194,40 @@ export default function IntradaySignalPage() {
   useEffect(() => {
     void fetchStatus(false)
   }, [fetchStatus])
+
+  useEffect(() => {
+    if (!status?.started) return
+    let pending: AbortController | undefined
+    const refresh = async () => {
+      if (document.hidden || pending) return
+      const controller = new AbortController()
+      pending = controller
+      const timeout = window.setTimeout(() => controller.abort(), 15000)
+      try {
+        const response = await fetch(`${INTRADAY_API}/status`, { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) return
+        const result = await response.json()
+        if (result.success && !controller.signal.aborted) {
+          const data: IntradayStatusData = result.data
+          setStatus(previous => previous && previous.updatedAt === data.updatedAt
+            ? { ...previous, subscriptions: data.subscriptions, recentAlerts: data.recentAlerts, errors: data.errors }
+            : previous)
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) console.warn('日内记录刷新失败', error)
+      } finally {
+        window.clearTimeout(timeout)
+        pending = undefined
+      }
+    }
+    const interval = window.setInterval(refresh, 10000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      pending?.abort()
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [status?.started, status?.updatedAt])
 
   useEffect(() => {
     const onPullRefresh = (event: Event) => {
@@ -603,6 +642,10 @@ export default function IntradaySignalPage() {
                 <div className="space-y-2">
                   {recentAlerts.map(alert => {
                     const isLmacd = alert.type.startsWith('lmacd_')
+                    const barStart = Date.parse(alert.barTimestamp ?? '')
+                    const closeTime = isLmacd && alert.period === '1m' && Number.isFinite(barStart)
+                      ? alert.signalTimestamp ?? new Date(barStart + 60000).toISOString()
+                      : null
                     const isNtp = alert.type.startsWith('ntp_')
                     const sourceTag = isLmacd ? (
                       <Tag color={alert.type === 'lmacd_bottom_buy' ? 'green' : 'red'}>LMACD</Tag>
@@ -623,15 +666,25 @@ export default function IntradaySignalPage() {
                             <Tag>{PERIOD_LABEL_MAP[alert.period] || alert.period}</Tag>
                             <span>{alert.title}</span>
                           </span>
-                          <span className="text-xs font-normal text-muted">{formatTime(alert.sentAt)}</span>
+                          <span className="text-xs font-normal text-muted">记录 {formatTime(alert.sentAt)}</span>
                         </div>
-                        <div className="mt-1 text-xs text-muted">{alert.body}</div>
+                        <div className="mt-1 text-xs text-muted">
+                          {closeTime
+                            ? `${alert.source === 'futu-opend' ? '富途' : '旧源，未按富途核验'} · LMACD ${alert.type === 'lmacd_bottom_buy' ? '底部买入' : '顶部卖出'} · 北京收线 ${formatTime(closeTime)}`
+                            : alert.body}
+                        </div>
+                        {alert.lmacd && (
+                          <div className="mt-1 text-xs text-muted">
+                            DIFF {alert.lmacd.diff.toFixed(3)} · DEA {alert.lmacd.dea.toFixed(3)} · MACD {alert.lmacd.macd.toFixed(3)}
+                            {' · '}底买信号 {alert.lmacd.bottomBuy} · 顶卖信号 {alert.lmacd.topSell}
+                          </div>
+                        )}
                       </div>
                     )
                   })}
                 </div>
               ) : (
-                <Empty description="近 24 小时暂无触发记录，出现收线确认信号后会显示在这里" />
+                <Empty description="今日暂无触发记录，出现收线确认信号后会显示在这里" />
               )}
             </Card>
           )

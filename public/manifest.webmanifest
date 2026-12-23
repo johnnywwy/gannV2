@@ -1,6 +1,6 @@
 {
-  "name": "长桥信号扫描",
-  "short_name": "长桥信号",
+  "name": "富途信号扫描",
+  "short_name": "富途信号",
   "description": "A股与美股 NTP、LMACD 信号扫描和盈亏跟踪",
   "start_url": "./#/backtest",
   "scope": "./",

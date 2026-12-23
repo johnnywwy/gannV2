@@ -1,5 +1,5 @@
-import { DeleteOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
-import { Button, Input, Spin, message } from 'antd'
+import { ftCode } from '../futu'
+import { Button, Spin, message } from 'antd'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { setGlobalAppTheme } from '../App'
@@ -7,13 +7,10 @@ import { saveKLineActiveSymbol } from '../utils/kLineStore'
 
 const API_BASE = 'https://n1-longbridge.johnnywwy.com/api'
 const STOCKS_API_URL = `${API_BASE}/stocks`
-const WATCHLIST_SYMBOLS_API_URL = `${API_BASE}/watchlist/symbols`
 const WATCHLIST_QUOTES_API_URL = `${API_BASE}/watchlist/quotes`
 const WATCHLIST_SPARKLINES_API_URL = `${API_BASE}/watchlist/sparklines`
-const SEARCH_API_URL = `${API_BASE}/securities/search`
-const WATCH_CACHE_KEY = 'gann_v2_watch_symbols_cache_v1'
 
-type CategoryKey = 'us' | 'hk' | 'cn'
+type CategoryKey = 'us' | 'hk' | 'cn' | 'other'
 type SortField = 'default' | 'price' | 'changePct'
 type SortDir = 'desc' | 'asc'
 
@@ -31,18 +28,10 @@ interface QuoteItem {
   previousClose: number
 }
 
-interface SearchStock {
-  symbol: string
-  name?: string
-  nameCn?: string
-  nameEn?: string
-  market?: string
-}
-
 const CATEGORY_TABS: Array<{ key: CategoryKey; label: string }> = [
   { key: 'us', label: '美股' },
   { key: 'hk', label: '港股' },
-  { key: 'cn', label: 'A股' },
+  { key: 'cn', label: 'A股' }, {key:'other',label:'其他'},
 ]
 
 function formatShortCode(symbol: string) {
@@ -55,77 +44,6 @@ function inferCategory(symbol: string, rawCategory?: string): CategoryKey | null
   if (symbol.endsWith('.HK')) return 'hk'
   if (symbol.endsWith('.SH') || symbol.endsWith('.SZ')) return 'cn'
   return null
-}
-
-function parseLongbridgeStocks(payload: unknown): {
-  items: WatchItem[]
-  groupIds: Partial<Record<CategoryKey, number>>
-} {
-  const root = (payload as { data?: Record<string, unknown> })?.data ?? {}
-  const groups = Array.isArray(root.groups) ? (root.groups as Array<Record<string, unknown>>) : []
-  const groupIds: Partial<Record<CategoryKey, number>> = {}
-  for (const g of groups) {
-    const name = String(g.name || '').toLowerCase()
-    const id = Number(g.id)
-    if (!Number.isFinite(id)) continue
-    if (name === 'us') groupIds.us = id
-    else if (name === 'hk') groupIds.hk = id
-    else if (name === 'cn') groupIds.cn = id
-  }
-
-  const categories = (root.categories as Record<string, unknown>) ?? {}
-  const items: WatchItem[] = []
-  const seen = new Set<string>()
-
-  const pushRow = (raw: Record<string, unknown>, fallbackCat: CategoryKey) => {
-    const ticker = String(raw.ticker ?? raw.symbol ?? raw.code ?? '').trim().toUpperCase()
-    if (!ticker || seen.has(ticker)) return
-    const cat = inferCategory(ticker, fallbackCat)
-    if (!cat) return
-    seen.add(ticker)
-    const name = String(raw.nameCn || raw.name || raw.nameEn || ticker)
-    const market = String(raw.market || (cat === 'us' ? 'US' : cat === 'hk' ? 'HK' : 'CN'))
-    const gid = Number(raw.groupId ?? raw.group_id ?? groupIds[cat] ?? NaN)
-    items.push({
-      ticker,
-      name,
-      market,
-      category: cat,
-      groupId: Number.isFinite(gid) ? gid : groupIds[cat] ?? null,
-    })
-  }
-
-  for (const cat of ['us', 'hk', 'cn'] as const) {
-    const list = Array.isArray(categories[cat]) ? (categories[cat] as Array<Record<string, unknown>>) : []
-    for (const row of list) pushRow(row, cat)
-  }
-
-  return { items, groupIds }
-}
-
-function readCachedItems(): WatchItem[] {
-  try {
-    const raw = window.localStorage.getItem(WATCH_CACHE_KEY)
-    if (!raw) return []
-    const arr = JSON.parse(raw)
-    if (!Array.isArray(arr)) return []
-    return arr
-      .map((item: Record<string, unknown>) => {
-        const ticker = String(item.ticker || '').trim().toUpperCase()
-        const category = inferCategory(ticker, String(item.category || ''))
-        if (!ticker || !category) return null
-        return {
-          ticker,
-          name: String(item.name || ticker),
-          market: String(item.market || category.toUpperCase()),
-          category,
-          groupId: typeof item.groupId === 'number' ? item.groupId : null,
-        }
-      })
-      .filter((item): item is WatchItem => item !== null)
-  } catch {
-    return []
-  }
 }
 
 function formatQuotePrice(price: number) {
@@ -219,20 +137,15 @@ export default function WatchlistPage() {
   const navigate = useNavigate()
   const [messageApi, contextHolder] = message.useMessage()
 
-  const [items, setItems] = useState<WatchItem[]>(() => readCachedItems())
-  const [groupIds, setGroupIds] = useState<Partial<Record<CategoryKey, number>>>({})
+  const [groups,setGroups]=useState<Array<{name:string;securities:Array<{symbol:string;name:string;market:string}>}>>([])
+  const [group,choose]=useState('全部')
+  const items=useMemo<WatchItem[]>(()=>groups.find(g=>g.name===group)?.securities.map(x=>({ticker:x.symbol,name:x.name,market:x.market,groupId:null,category:inferCategory(x.symbol)??'other'}))??[],[groups,group])
   const [quotes, setQuotes] = useState<Record<string, QuoteItem>>({})
   const [sparklines, setSparklines] = useState<Record<string, SparklinePayload>>({})
   const [activeCategory, setActiveCategory] = useState<CategoryKey>('us')
   const [sortField, setSortField] = useState<SortField>('default')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [loading, setLoading] = useState(false)
-  const [editing, setEditing] = useState(false)
-  const [adding, setAdding] = useState(false)
-  const [busyTicker, setBusyTicker] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
-  const [results, setResults] = useState<SearchStock[]>([])
-  const [searching, setSearching] = useState(false)
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'))
 
   useEffect(() => {
@@ -245,7 +158,7 @@ export default function WatchlistPage() {
     if (!tickers.length) return
     try {
       const res = await fetch(
-        `${WATCHLIST_QUOTES_API_URL}?symbols=${encodeURIComponent(tickers.join(','))}`,
+        `${WATCHLIST_QUOTES_API_URL}?symbols=${encodeURIComponent(tickers.map(ftCode).join(','))}`,
         { cache: 'no-store' }
       )
       const json = await res.json()
@@ -265,7 +178,7 @@ export default function WatchlistPage() {
     if (!batch.length) return
     try {
       const res = await fetch(
-        `${WATCHLIST_SPARKLINES_API_URL}?symbols=${encodeURIComponent(batch.join(','))}`,
+        `${WATCHLIST_SPARKLINES_API_URL}?symbols=${encodeURIComponent(batch.map(ftCode).join(','))}`,
         { cache: 'no-store' }
       )
       const json = await res.json()
@@ -282,14 +195,9 @@ export default function WatchlistPage() {
       const res = await fetch(STOCKS_API_URL, { cache: 'no-store' })
       if (!res.ok) throw new Error(`加载自选失败: ${res.status}`)
       const payload = await res.json()
-      const parsed = parseLongbridgeStocks(payload)
-      setItems(parsed.items)
-      setGroupIds(parsed.groupIds)
-      try {
-        window.localStorage.setItem(WATCH_CACHE_KEY, JSON.stringify(parsed.items))
-      } catch {
-        // ignore quota errors
-      }
+      if (!Array.isArray(payload?.data?.groups)) throw new Error('富途分组数据不可用')
+      setGroups(payload.data.groups)
+      choose(current => payload.data.groups.some((g: { name: string }) => g.name === current) ? current : '全部')
     } catch (err) {
       if (!silent) {
         messageApi.error(err instanceof Error ? err.message : '加载自选失败')
@@ -333,43 +241,9 @@ export default function WatchlistPage() {
     return () => window.removeEventListener('gann:pull-refresh', onPullRefresh)
   }, [loadStocks, fetchQuotesFor, fetchSparklinesFor, categoryTickers])
 
-  useEffect(() => {
-    if (!adding || !query.trim()) {
-      setResults([])
-      setSearching(false)
-      return
-    }
-    const controller = new AbortController()
-    const timer = setTimeout(() => {
-      setSearching(true)
-      void fetch(`${SEARCH_API_URL}?q=${encodeURIComponent(query.trim())}&limit=20`, {
-        signal: controller.signal,
-      })
-        .then(async res => {
-          const payload = await res.json()
-          if (!res.ok || !payload.success) throw new Error(payload.message || '搜索失败')
-          return (payload.data || []) as SearchStock[]
-        })
-        .then(list => {
-          if (!controller.signal.aborted) {
-            setResults(list.filter(item => /\.(US|HK|SH|SZ)$/i.test(item.symbol)))
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setResults([])
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearching(false)
-        })
-    }, 280)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [adding, query])
-
   const counts = useMemo(
     () => ({
+      other:items.filter(i=>i.category==="other").length,
       us: items.filter(i => i.category === 'us').length,
       hk: items.filter(i => i.category === 'hk').length,
       cn: items.filter(i => i.category === 'cn').length,
@@ -411,55 +285,13 @@ export default function WatchlistPage() {
     }
   }
 
-  const handleAdd = async (stock: SearchStock) => {
-    const symbol = stock.symbol.toUpperCase()
-    const targetCat = inferCategory(symbol) ?? activeCategory
-    const targetGroupId = groupIds[targetCat] ?? null
-    setBusyTicker(symbol)
-    try {
-      const res = await fetch(WATCHLIST_SYMBOLS_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ symbol, groupId: targetGroupId }),
-      })
-      const payload = await res.json().catch(() => null)
-      if (!res.ok || !payload?.success) throw new Error(payload?.message || '添加自选失败')
-      messageApi.success(`已添加 ${formatShortCode(symbol)}`)
-      setActiveCategory(targetCat)
-      await loadStocks(true)
-    } catch (err) {
-      messageApi.error(err instanceof Error ? err.message : '添加自选失败')
-    } finally {
-      setBusyTicker(null)
-    }
-  }
-
-  const handleRemove = async (item: WatchItem) => {
-    setBusyTicker(item.ticker)
-    try {
-      const res = await fetch(WATCHLIST_SYMBOLS_API_URL, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ symbol: item.ticker, groupId: item.groupId ?? groupIds[item.category] ?? null }),
-      })
-      const payload = await res.json().catch(() => null)
-      if (!res.ok || !payload?.success) throw new Error(payload?.message || '删除失败')
-      setItems(prev => prev.filter(x => x.ticker !== item.ticker))
-      messageApi.success(`已删除 ${formatShortCode(item.ticker)}`)
-    } catch (err) {
-      messageApi.error(err instanceof Error ? err.message : '删除失败')
-    } finally {
-      setBusyTicker(null)
-    }
-  }
-
   return (
     <main className="mx-auto min-h-screen max-w-4xl px-3 pt-3 pb-20 sm:px-5">
       {contextHolder}
 
       {/* Futu Mobile Style Top Bar */}
       <header className="mb-2 flex h-11 items-center justify-between">
-        <h1 className="text-xl font-bold tracking-tight text-foreground">自选</h1>
+        <h1 className="text-xl font-bold tracking-tight text-foreground">富途自选</h1>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -472,24 +304,17 @@ export default function WatchlistPage() {
           >
             {isDark ? '白色' : '暗黑'}
           </button>
-          <Button
-            size="small"
-            type={adding ? 'primary' : 'text'}
-            icon={<SearchOutlined />}
-            onClick={() => {
-              setAdding(v => !v)
-              setQuery('')
-              setResults([])
-            }}
-          />
-          <Button size="small" type="text" onClick={() => setEditing(v => !v)}>
-            {editing ? '完成' : '管理'}
-          </Button>
+          <select aria-label="富途分组" value={group} className="max-w-[43vw] rounded p-1 bg-surface" onChange={e=>{
+            const name=e.target.value
+            choose(name)
+            setActiveCategory(inferCategory(groups.find(g=>g.name===name)?.securities[0]?.symbol??'')??'other')
+          }}>{groups.map(g=><option key={g.name} value={g.name}>{g.name} ({g.securities.length})</option>)}</select>
+          <Button size="small" type="text" onClick={()=>{void loadStocks()}}>刷新</Button>
         </div>
       </header>
 
       {/* Futu Style Category Tabs */}
-      <div className="mb-1 flex items-center gap-6 border-b border-separator">
+      <div className="mb-1 flex items-center gap-3 border-b border-separator">
         {CATEGORY_TABS.map(tab => {
           const active = activeCategory === tab.key
           return (
@@ -512,58 +337,6 @@ export default function WatchlistPage() {
         })}
       </div>
 
-      {/* Search & Add Box */}
-      {adding && (
-        <section className="my-2.5 rounded-xl border border-separator bg-surface p-3">
-          <Input
-            autoFocus
-            allowClear
-            prefix={<SearchOutlined className="text-muted" />}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="搜索代码或名称，如 SPY、英伟达、腾讯、AAPL"
-          />
-          {query.trim() && (
-            <div className="mt-2 max-h-64 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {searching ? (
-                <div className="flex items-center justify-center py-4 text-xs text-muted">
-                  <Spin size="small" />
-                  <span className="ml-2">正在搜索…</span>
-                </div>
-              ) : results.length ? (
-                results.map(stock => {
-                  const exists = items.some(i => i.ticker === stock.symbol.toUpperCase())
-                  const displayName = stock.nameCn || stock.name || stock.nameEn || stock.symbol
-                  return (
-                    <div
-                      key={stock.symbol}
-                      className="flex items-center justify-between gap-2 border-b border-separator/50 py-2 last:border-b-0"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-foreground">{displayName}</div>
-                        <div className="text-xs text-muted">{formatShortCode(stock.symbol)}</div>
-                      </div>
-                      <Button
-                        size="small"
-                        type={exists ? 'default' : 'primary'}
-                        disabled={exists || busyTicker === stock.symbol.toUpperCase()}
-                        loading={busyTicker === stock.symbol.toUpperCase()}
-                        icon={!exists ? <PlusOutlined /> : undefined}
-                        onClick={() => void handleAdd(stock)}
-                      >
-                        {exists ? '已添加' : '添加'}
-                      </Button>
-                    </div>
-                  )
-                })
-              ) : (
-                <div className="py-3 text-center text-xs text-muted">未找到匹配标的</div>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
       {/* Futu 4-Column Header */}
       <div className="grid grid-cols-[minmax(0,1fr)_64px_80px_76px] items-center gap-2 border-b border-separator/70 py-2 text-[11px] text-muted">
         <span>名称 / 代码</span>
@@ -580,7 +353,7 @@ export default function WatchlistPage() {
           onClick={() => toggleSort('changePct')}
           className="text-right hover:text-foreground"
         >
-          {editing ? '操作' : `涨跌幅${sortField === 'changePct' ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}`}
+          {`涨跌幅${sortField === 'changePct' ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}`}
         </button>
       </div>
 
@@ -653,20 +426,6 @@ export default function WatchlistPage() {
                   {hasQuote ? formatQuotePrice(q.price) : '—'}
                 </div>
 
-                {editing ? (
-                  <div className="flex justify-end">
-                    <Button
-                      danger
-                      size="small"
-                      type="text"
-                      icon={<DeleteOutlined />}
-                      loading={busyTicker === item.ticker}
-                      onClick={() => void handleRemove(item)}
-                    >
-                      删除
-                    </Button>
-                  </div>
-                ) : (
                   <div className="flex justify-end">
                     <span
                       className={`inline-flex min-w-[70px] items-center justify-center rounded px-1.5 py-1 font-mono text-[13px] font-semibold tabular-nums ${pillClass}`}
@@ -676,14 +435,13 @@ export default function WatchlistPage() {
                         : '—'}
                     </span>
                   </div>
-                )}
               </div>
             )
           })}
         </div>
       ) : (
         <div className="py-14 text-center text-sm text-muted">
-          当前分组暂无自选，点击右上角搜索添加
+          当前分组暂无自选，请在富途牛牛添加后刷新
         </div>
       )}
     </main>

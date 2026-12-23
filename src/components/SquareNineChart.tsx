@@ -1,3 +1,4 @@
+import {ftCode} from '../futu'
 import {
   useCallback,
   useEffect,
@@ -1814,12 +1815,12 @@ async function fetchDailyMarketBars(ticker: string) {
   const to =
     Math.floor(Date.now() / REQUEST_NOW_BUCKET_MS) * REQUEST_NOW_BUCKET_MS;
   const from = Math.max(0, to - TIME_MATRIX_LOOKBACK_DAYS * DAY_MS);
-  const url = new URL(`${MARKET_API_BASE}/day/${encodeURIComponent(ticker)}`);
-  url.searchParams.set("count", String(TIME_MATRIX_LOOKBACK_DAYS + 1));
+  const url = new URL(`${MARKET_API_BASE}/K_DAY/${encodeURIComponent(ftCode(ticker))}`);
+  url.searchParams.set("max_count", String(TIME_MATRIX_LOOKBACK_DAYS + 1));
   url.searchParams.set("refresh", "1");
-  url.searchParams.set("from", String(from));
-  url.searchParams.set("to", String(to));
-  url.searchParams.set("adjust", "1");
+  url.searchParams.set("start", String(from));
+  url.searchParams.set("end", String(to));
+  url.searchParams.set("autype", "qfq");
 
   const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error(`Market api failed: ${response.status}`);

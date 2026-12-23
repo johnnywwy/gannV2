@@ -1,3 +1,4 @@
+import {ftCode,ftType,ftAdjust} from '../futu'
 import {
   BorderHorizontalOutlined,
   BorderVerticleOutlined,
@@ -11,7 +12,7 @@ import {
   LockOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  PlusOutlined,
+  SearchOutlined,
   RiseOutlined,
   SettingOutlined,
   StockOutlined,
@@ -331,7 +332,6 @@ const defaultSymbol = {
 const API_BASE = "https://n1-longbridge.johnnywwy.com/api";
 const WS_KLINE_BASE = "wss://n1-longbridge.johnnywwy.com/ws/kline";
 const STOCKS_API_URL = `${API_BASE}/stocks`;
-const WATCHLIST_SYMBOLS_API_URL = `${API_BASE}/watchlist/symbols`;
 const SECURITY_SEARCH_API_URL = `${API_BASE}/securities/search`;
 const MARKET_API_BASE = `${API_BASE}/kline`;
 const INIT_KLINE_REQUEST_COUNT = 300;
@@ -346,7 +346,7 @@ const REQUEST_NOW_BUCKET_MS = 30_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MARKET_REQUEST_CACHE_MS = 60_000;
 const MARKET_REQUEST_CACHE_MAX = 60;
-const WATCH_SYMBOLS_CACHE_KEY = "gann_v2_watch_symbols_cache_v1";
+const WATCH_SYMBOLS_CACHE_KEY = "futu_symbols_v1";
 const MAX_SCROLL_DISTANCE = 10_000_000;
 const KLINE_RIGHT_OFFSET = 96;
 const KLINE_MAX_RIGHT_OFFSET = 720;
@@ -1102,8 +1102,6 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     useState<WatchSymbol[]>([]);
   const [watchlistLoading, setWatchlistLoading] = useState(false);
   const [watchlistError, setWatchlistError] = useState<string | null>(null);
-  const [watchlistUpdating, setWatchlistUpdating] = useState(false);
-  const [addingWatchSymbol, setAddingWatchSymbol] = useState<string | null>(null);
   const [securitySearchOpen, setSecuritySearchOpen] = useState(false);
   const [securitySearchKeyword, setSecuritySearchKeyword] = useState("");
   const [securitySearchResults, setSecuritySearchResults] = useState<
@@ -1270,58 +1268,12 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
     setSecuritySearchKeyword("");
   };
 
-  const handleAddWatchSymbol = async (rawSymbol: string) => {
-    const symbol = normalizeTickerInput(rawSymbol);
-
-    if (!symbol) return;
-
-    setAddingWatchSymbol(symbol);
-    try {
-      await updateWatchlistSymbol({
-        symbol,
-        mode: "add",
-        groupId: activeSymbol.groupId ?? watchSymbols[0]?.groupId ?? null,
-      });
-      messageApi.success(`已添加 ${symbol}`);
-      const stocks = await loadWatchSymbols({ preserveActive: true });
-      const added = stocks.find((item) => item.ticker === symbol);
-      if (added) setActiveSymbol(added);
-    } catch (error) {
-      console.warn("Add watchlist symbol failed", error);
-      messageApi.error(getErrorMessage(error, "添加自选股失败"));
-    } finally {
-      setAddingWatchSymbol(null);
-    }
-  };
-
-  const handleAddSearchResult = async (item: SecuritySearchResult) => {
-    await handleAddWatchSymbol(item.symbol || item.ticker || "");
-  };
-
-  const handleRemoveWatchSymbol = async (symbol: WatchSymbol) => {
-    if (symbol.isSignalGroup) {
-      messageApi.info("收盘扫描分组由系统自动维护，不能手动删除");
-      return;
-    }
-    setWatchlistUpdating(true);
-    try {
-      await updateWatchlistSymbol({
-        symbol: symbol.ticker,
-        mode: "remove",
-        groupId: symbol.groupId ?? activeSymbol.groupId ?? null,
-      });
-      messageApi.success(`已删除 ${symbol.ticker}`);
-      const stocks = await loadWatchSymbols({ preserveActive: true });
-      if (activeSymbol.ticker === symbol.ticker && stocks.length > 0) {
-        setActiveSymbol(stocks[0]);
-      }
-    } catch (error) {
-      console.warn("Remove watchlist symbol failed", error);
-      messageApi.error(getErrorMessage(error, "删除自选股失败"));
-    } finally {
-      setWatchlistUpdating(false);
-    }
-  };
+  const openSearchResult = (item: SecuritySearchResult) => {
+    const symbol = normalizeWatchSymbol({ ...item })
+    if (!symbol) return
+    setActiveSymbol(symbol)
+    setSecuritySearchOpen(false)
+  }
 
   useEffect(() => {
     const host = chartHostRef.current;
@@ -1387,7 +1339,7 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
           const isUsIntraday =
             ticker.toUpperCase().endsWith(".US") &&
             (period.type === "minute" || period.type === "hour");
-          const wsUrl = `${WS_KLINE_BASE}/${encodeURIComponent(apiPeriod)}/${encodeURIComponent(ticker)}?count=${INIT_KLINE_REQUEST_COUNT}${isUsIntraday ? "&tradeSession=all" : ""}`;
+          const wsUrl = `${WS_KLINE_BASE}/${ftType(apiPeriod)}/${encodeURIComponent(ftCode(ticker))}?max_count=${INIT_KLINE_REQUEST_COUNT}&session=${isUsIntraday?"ETH":"RTH"}&autype=${ftAdjust(adjustTypeRef.current)}`;
           try {
             entry.socket = new WebSocket(wsUrl);
           } catch {
@@ -2100,9 +2052,6 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
               onShowCrossProjectionChange={setShowCrossProjection}
               adjustType={adjustType}
               onAdjustTypeChange={setAdjustType}
-              watchlistUpdating={watchlistUpdating}
-              canRemoveSymbol={!activeSymbol.isSignalGroup}
-              onRemoveSymbol={() => handleRemoveWatchSymbol(activeSymbol)}
               onOpenMobileWatchlist={() => setMobileWatchlistOpen(true)}
             />
 
@@ -2231,10 +2180,9 @@ function KLineChartPage({ version = 1 }: { version?: 1 | 2 }) {
           keyword={securitySearchKeyword}
           results={securitySearchResults}
           loading={securitySearchLoading}
-          addingSymbol={addingWatchSymbol}
           onKeywordChange={setSecuritySearchKeyword}
           onSearch={handleSearchSecurities}
-          onAdd={handleAddSearchResult}
+          onOpenResult={openSearchResult}
           onClose={() => setSecuritySearchOpen(false)}
         />
       </main>
@@ -2336,9 +2284,6 @@ function TopToolbar({
   onShowCrossProjectionChange,
   adjustType,
   onAdjustTypeChange,
-  watchlistUpdating,
-  canRemoveSymbol,
-  onRemoveSymbol,
   onOpenMobileWatchlist,
 }: {
   symbol: WatchSymbol;
@@ -2373,9 +2318,6 @@ function TopToolbar({
   onShowCrossProjectionChange: (value: boolean) => void;
   adjustType: AdjustType;
   onAdjustTypeChange: (value: AdjustType) => void;
-  watchlistUpdating: boolean;
-  canRemoveSymbol: boolean;
-  onRemoveSymbol: () => void;
   onOpenMobileWatchlist: () => void;
 }) {
   const isDark = chartThemeMode === "dark";
@@ -2594,18 +2536,6 @@ function TopToolbar({
             </Button>
           </Popover>
 
-          {canRemoveSymbol && (
-            <Tooltip title={`删除当前自选股 ${shortTicker}`}>
-              <Button
-                danger
-                size="small"
-                type="text"
-                icon={<DeleteOutlined />}
-                loading={watchlistUpdating}
-                onClick={onRemoveSymbol}
-              />
-            </Tooltip>
-          )}
         </div>
       </div>
 
@@ -2770,7 +2700,7 @@ function WatchlistCard({
     if (!tickersCsv) return;
     try {
       const res = await fetch(
-        `https://n1-longbridge.johnnywwy.com/api/watchlist/quotes?symbols=${encodeURIComponent(tickersCsv)}`,
+        `https://n1-longbridge.johnnywwy.com/api/watchlist/quotes?symbols=${encodeURIComponent(tickersCsv.split(',').map(ftCode).join(','))}`,
         { cache: "no-store" },
       );
       if (!res.ok) return;
@@ -2940,12 +2870,12 @@ function WatchlistCard({
               onClick={() => setShowFilter((v) => !v)}
             />
           </Tooltip>
-          <Tooltip title="搜索添加自选股">
+          <Tooltip title="搜索股票">
             <Button
               size="small"
               type="text"
               className={isDark ? "!text-[#8b98b0] hover:!text-white" : "!text-slate-600"}
-              icon={<PlusOutlined />}
+              icon={<SearchOutlined />}
               onClick={onOpenSearch}
             />
           </Tooltip>
@@ -3138,25 +3068,23 @@ function SecuritySearchModal({
   keyword,
   results,
   loading,
-  addingSymbol,
   onKeywordChange,
   onSearch,
-  onAdd,
+  onOpenResult,
   onClose,
 }: {
   open: boolean;
   keyword: string;
   results: SecuritySearchResult[];
   loading: boolean;
-  addingSymbol: string | null;
   onKeywordChange: (value: string) => void;
   onSearch: (keyword?: string) => void;
-  onAdd: (item: SecuritySearchResult) => void;
+  onOpenResult: (item: SecuritySearchResult) => void;
   onClose: () => void;
 }) {
   return (
     <Modal
-      title="添加自选股"
+      title="搜索股票"
       open={open}
       footer={null}
       width={560}
@@ -3175,7 +3103,7 @@ function SecuritySearchModal({
           onSearch={(value) => onSearch(value)}
         />
         <div className="max-h-[420px] overflow-auto rounded-md border border-slate-200">
-          <Spin spinning={Boolean(addingSymbol)} tip="正在添加自选股">
+          <Spin spinning={loading}>
             {results.length === 0 && !loading ? (
               <div className="py-10">
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="输入关键词搜索" />
@@ -3197,14 +3125,12 @@ function SecuritySearchModal({
                       {item.nameCn || item.name || item.nameEn || item.nameHk || item.symbol}
                     </div>
                   </div>
-                  <Tooltip title="添加到自选股">
+                  <Tooltip title="查看 K 线">
                     <Button
                       size="small"
                       type="primary"
-                      icon={<PlusOutlined />}
-                      loading={addingSymbol === item.symbol}
-                      disabled={Boolean(addingSymbol)}
-                      onClick={() => onAdd(item)}
+                      icon={<SearchOutlined />}
+                      onClick={() => onOpenResult(item)}
                     />
                   </Tooltip>
                 </div>
@@ -3299,7 +3225,7 @@ function SettingRow({
 
 function readCachedWatchSymbols(): WatchSymbol[] {
   try {
-    const raw = window.localStorage.getItem(WATCH_SYMBOLS_CACHE_KEY);
+    const raw = window.sessionStorage.getItem(WATCH_SYMBOLS_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as WatchSymbol[]) : [];
@@ -3310,7 +3236,7 @@ function readCachedWatchSymbols(): WatchSymbol[] {
 
 function saveCachedWatchSymbols(stocks: WatchSymbol[]) {
   try {
-    window.localStorage.setItem(WATCH_SYMBOLS_CACHE_KEY, JSON.stringify(stocks.slice(0, 600)));
+    window.sessionStorage.setItem(WATCH_SYMBOLS_CACHE_KEY, JSON.stringify(stocks.slice(0, 600)));
   } catch {
     // ignore storage quota errors
   }
@@ -3387,36 +3313,6 @@ function normalizeGroupId(value: unknown) {
   if (value === null || value === undefined || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
-}
-
-function normalizeTickerInput(value: string) {
-  return value.trim().toUpperCase();
-}
-
-async function updateWatchlistSymbol({
-  symbol,
-  mode,
-  groupId,
-}: {
-  symbol: string;
-  mode: "add" | "remove";
-  groupId?: number | null;
-}) {
-  const response = await fetch(WATCHLIST_SYMBOLS_API_URL, {
-    method: mode === "add" ? "POST" : "DELETE",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ symbol, groupId }),
-  });
-
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null);
-    throw new Error(
-      getStringValue(payload?.message) ||
-        `Watchlist ${mode} api failed: ${response.status}`,
-    );
-  }
-
-  return response.json();
 }
 
 async function searchSecurities(keyword: string) {
@@ -4071,18 +3967,18 @@ async function fetchMarketBars(
     anchorTimestamp,
   );
   const url = new URL(
-    `${MARKET_API_BASE}/${apiPeriod}/${encodeURIComponent(ticker)}`,
+    `${MARKET_API_BASE}/${ftType(apiPeriod)}/${encodeURIComponent(ftCode(ticker))}`,
   );
-  url.searchParams.set("count", String(count));
+  url.searchParams.set("max_count", String(count));
   url.searchParams.set("refresh", "1");
-  if (loadType !== "init" && from !== undefined) url.searchParams.set("from", String(from));
-  if (loadType !== "init" && to !== undefined) url.searchParams.set("to", String(to));
-  url.searchParams.set("adjust", String(adjustType));
+  if (loadType !== "init" && from !== undefined) url.searchParams.set("start", String(from));
+  if (loadType !== "init" && to !== undefined) url.searchParams.set("end", String(to));
+  url.searchParams.set("autype", ftAdjust(adjustType));
   if (
     ticker.toUpperCase().endsWith(".US") &&
     (period.type === "minute" || period.type === "hour")
   ) {
-    url.searchParams.set("tradeSession", "all");
+    url.searchParams.set("session", "ETH");
   }
 
   const requestKey =
