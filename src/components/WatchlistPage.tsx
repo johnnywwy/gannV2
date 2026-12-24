@@ -35,7 +35,7 @@ const CATEGORY_TABS: Array<{ key: CategoryKey; label: string }> = [
 ]
 
 function quickRank(name:string) {
-  const first=['大盘','重点关注','科技七巨头','半导体与存储','全部','美股监控池']
+  const first=['大盘','重点关注','行业 ETF','科技七巨头','半导体与存储','全部','美股监控池']
   const i=first.indexOf(name)
   return i>=0?i:name==='中概股'?100:10
 }

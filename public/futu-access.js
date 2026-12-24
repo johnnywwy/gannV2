@@ -1,21 +1,31 @@
 (()=>{
  const request=window.fetch.bind(window)
- const name='futu-access-v1'
- let asked=false
+ const base='https://n1-longbridge.johnnywwy.com'
+ const old='futu-access-v1', current='futu-device-v2'
+ const oldKey=localStorage.getItem(old)
+ const migration=oldKey&&!localStorage.getItem(current)
+   ? request(base+'/api/devices/enroll',{method:'POST',headers:{'x-api-key':oldKey,'Content-Type':'application/json'},
+     body:JSON.stringify({name:navigator.platform+' · 原设备'}),redirect:'error'}).then(async r=>{
+       if(!r.ok)return
+       const {token}=await r.json()
+       if(token){localStorage.setItem(current,token);localStorage.removeItem(old)}
+     }).catch(()=>{}) : Promise.resolve()
  window.fetch=async(input,opts={})=>{
    const u=new URL(input.url||input,location.href)
-   if(u.origin!=='https://n1-longbridge.johnnywwy.com'||(u.pathname!=='/api/stocks'&&!u.pathname.startsWith('/api/intraday-signals/')))return request(input,opts)
-   let key=localStorage.getItem(name)
-   if(!key&&!asked){
-     asked=true
-     key=prompt('输入富途自选访问密钥。仅在自己的设备上使用，验证成功后此浏览器将保存密钥。')?.trim()
-   }
-   if(!key)return new Response('{}',{status:401})
+   if(u.origin!==base||!/^\/api\/(stocks$|intraday-signals\/|push\/|devices(?:\/|$))/.test(u.pathname))return request(input,opts)
+   await migration
    const headers=new Headers(opts.headers)
-   headers.set('x-api-key',key)
-   const response=await request(input,{...opts,headers,redirect:'error'})
-   if(response.ok)localStorage.setItem(name,key)
-   else if(response.status===401){localStorage.removeItem(name);asked=false}
+   const token=localStorage.getItem(current)
+   if(token&&!headers.has('x-api-key'))headers.set('x-api-key',token)
+   const response=await request(input,{...opts,headers,redirect:'error',cache:'no-store'})
+   if(response.status===401&&token&&headers.get('x-api-key')===token&&localStorage.getItem(current)===token){
+     localStorage.removeItem(current)
+     window.dispatchEvent(new Event('watch-revoked'))
+   }
+   if(response.ok&&u.pathname==='/api/push/subscriptions'&&opts.method==='POST'&&token){
+     const endpoint=JSON.parse(opts.body).subscription?.endpoint
+     if(endpoint)await request(base+'/api/devices/link',{method:'POST',headers:{'x-api-key':token,'Content-Type':'application/json'},body:JSON.stringify({endpoint}),redirect:'error'})
+   }
    return response
  }
 })()

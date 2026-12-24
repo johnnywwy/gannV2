@@ -54,7 +54,7 @@ interface IntradayStatusData {
   started: boolean
   reloading: boolean
   updatedAt: string | null
-  watch?: {updatedAt?:string;stale:boolean;online:boolean;pending:string[]}
+  watch?: {updatedAt?:string;stale:boolean;online:boolean;pending:string[];quota?:{used:number;total:number;capacity:number};waitForQuota?:string[];waitForSeed?:string[];waitForSubscription?:string[]}
   symbols: string[]
   periods: string[]
   tradeSessions: 'intraday' | 'all'
@@ -379,6 +379,7 @@ export default function IntradaySignalPage() {
                 {!!status?.watch?.pending.length && <Tag color="orange">待接入 {status.watch.pending.length}</Tag>}
               </div>
               <p className="my-2 text-xs text-muted">在富途增删自选后自动同步。只监控美股正股和普通 ETF，盘前、盘中、盘后分段计算。</p>
+              {status?.watch?.quota && <p className="mb-2 text-xs text-muted">实时额度已用 {status.watch.quota.used}/{status.watch.quota.total} · 等名额 {status.watch.waitForQuota?.length} · 等订阅 {status.watch.waitForSubscription?.length} · 等 K 线 {status.watch.waitForSeed?.length}</p>}
               {status?.watch?.stale && <p className="mb-2 text-amber-500">自选同步超时，当前为上次成功同步的名单</p>}
               {status?.watch?.updatedAt && <p className="text-xs text-muted">自选更新于 {formatTime(status.watch.updatedAt)}</p>}
               {!!status?.watch?.pending.length && <details className="mt-2"><summary className="cursor-pointer">待接入名单</summary><div className="mt-2 flex flex-wrap gap-1">{status.watch.pending.map(s=><Tag key={s}>{formatSymbolDisplay(s)}</Tag>)}</div></details>}

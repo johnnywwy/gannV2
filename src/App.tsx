@@ -1,3 +1,4 @@
+import DeviceGate from './components/DeviceGate'
 import { Icon } from '@iconify/react'
 import { ConfigProvider, theme } from 'antd'
 import { useEffect, useRef, useState } from 'react'
@@ -187,9 +188,9 @@ function AnimatedRoutes() {
         <Route path="/kline-legacy" element={<KLineChartPage />} />
         <Route path="/kline-v2" element={<KLineChartPage version={2} />} />
         <Route path="/backtest" element={<BacktestComingSoonPage />} />
-        <Route path="/intraday" element={<IntradaySignalPage />} />
+        <Route path="/intraday" element={<DeviceGate><IntradaySignalPage /></DeviceGate>} />
         <Route path="/statistics" element={<StatisticsPage />} />
-        <Route path="/watchlist" element={<WatchlistPage />} />
+        <Route path="/watchlist" element={<DeviceGate><WatchlistPage /></DeviceGate>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>
