@@ -4,7 +4,7 @@ import {
   SaveOutlined,
   SendOutlined,
 } from '@ant-design/icons'
-import { Button, Card, Empty, Radio, Space, Switch, Tag, message } from 'antd'
+import { Button, Card, Empty, Space, Switch, Tag, message } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { saveKLineActiveSymbol } from '../utils/kLineStore'
@@ -116,8 +116,6 @@ export default function IntradaySignalPage() {
   const [enabled, setEnabled] = useState(true)
   const [symbols, setSymbols] = useState<string[]>([])
   const [periods, setPeriods] = useState<string[]>(['1m'])
-  const [tradeSessions, setTradeSessions] = useState<'intraday' | 'all'>('intraday')
-  const [ntpOnlyAfterLmacd, setNtpOnlyAfterLmacd] = useState(true)
 
   const [pushSupported] = useState(
     () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
@@ -129,8 +127,6 @@ export default function IntradaySignalPage() {
     setEnabled(Boolean(data.enabled))
     setSymbols(Array.isArray(data.symbols) ? data.symbols : [])
     setPeriods(Array.isArray(data.periods) && data.periods.length ? data.periods : ['1m'])
-    setTradeSessions(data.tradeSessions === 'all' ? 'all' : 'intraday')
-    setNtpOnlyAfterLmacd(Boolean(data.ntpOnlyAfterLmacd))
   }, [])
 
   const fetchStatus = useCallback(
@@ -219,8 +215,7 @@ export default function IntradaySignalPage() {
         body: JSON.stringify({
           enabled,
           periods,
-          tradeSessions,
-          ntpOnlyAfterLmacd,
+          tradeSessions: 'intraday',
         }),
       })
       const json = await res.json()
@@ -315,7 +310,7 @@ export default function IntradaySignalPage() {
       <div className="mb-4">
         <h1 className="text-xl font-semibold text-foreground">日内信号提醒</h1>
         <p className="text-xs text-muted">
-          收线确认触发 · LMACD 底部买入开仓 · NTP 卖1/卖2、LMACD 顶部卖出出场
+          盘中 1 分钟收线确认 · LMACD 底部买入提醒、顶部卖出提醒
         </p>
       </div>
 
@@ -375,38 +370,19 @@ export default function IntradaySignalPage() {
               <div className="mb-2 font-medium">富途美股自选 · 1 分钟</div>
               <div className="flex flex-wrap gap-2">
                 <Tag color="blue">符合条件 {symbols.length}</Tag>
-                <Tag color={status?.watch?.online ? 'green' : 'orange'}>{status?.watch?.online ? '已接入 ' + status.subscriptions.length : '行情未连接'}</Tag>
+                <Tag color={status?.watch?.online ? 'green' : 'orange'}>{status?.watch?.online ? '已就绪 ' + status.subscriptions.length : '行情未连接'}</Tag>
                 {!!status?.watch?.pending.length && <Tag color="orange">待接入 {status.watch.pending.length}</Tag>}
               </div>
-              <p className="my-2 text-xs text-muted">在富途增删自选后自动同步。只监控美股正股和普通 ETF，盘前、盘中、盘后分段计算。</p>
-              {status?.watch?.quota && <p className="mb-2 text-xs text-muted">实时额度已用 {status.watch.quota.used}/{status.watch.quota.total} · 等名额 {status.watch.waitForQuota?.length} · 等订阅 {status.watch.waitForSubscription?.length} · 等 K 线 {status.watch.waitForSeed?.length}</p>}
+              <p className="my-2 text-xs text-muted">按富途「美股」顺序监控前 100 只正股和普通 ETF，跳过杠杆、反向产品和期权。</p>
+              {status?.watch?.quota && <p className="mb-2 text-xs text-muted">实时额度已用 {status.watch.quota.used}/{status.watch.quota.total} · 等名额 {status.watch.waitForQuota?.length} · 等订阅 {status.watch.waitForSubscription?.length} · 等跨日盘中线 {status.watch.waitForSeed?.length}</p>}
               {status?.watch?.stale && <p className="mb-2 text-amber-500">自选同步超时，当前为上次成功同步的名单</p>}
               {status?.watch?.updatedAt && <p className="text-xs text-muted">自选更新于 {formatTime(status.watch.updatedAt)}</p>}
               {!!status?.watch?.pending.length && <details className="mt-2"><summary className="cursor-pointer">待接入名单</summary><div className="mt-2 flex flex-wrap gap-1">{status.watch.pending.map(s=><Tag key={s}>{formatSymbolDisplay(s)}</Tag>)}</div></details>}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <div className="mb-1.5 text-xs font-medium text-foreground">交易时段</div>
-                <Radio.Group
-                  value={tradeSessions}
-                  onChange={e => setTradeSessions(e.target.value)}
-                  optionType="button"
-                  buttonStyle="solid"
-                  size="small"
-                >
-                  <Radio.Button value="intraday">仅盘中</Radio.Button>
-                  <Radio.Button value="all">三段独立</Radio.Button>
-                </Radio.Group>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Switch checked={ntpOnlyAfterLmacd} onChange={setNtpOnlyAfterLmacd} />
-                <span className="text-xs text-foreground">
-                  NTP 跟踪仅在 LMACD 信号后开启
-                </span>
-              </div>
-            </div>
+            <p className="text-xs text-muted">
+              仅盘中 · 从上一交易日收盘延续计算，不计入盘前、盘后和夜盘。跨日数据就绪后才开始提醒。
+            </p>
 
             <div className="flex items-center justify-between border-t border-separator/50 pt-3">
               <span className="text-xs text-muted">
